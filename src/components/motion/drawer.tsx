@@ -25,7 +25,8 @@ const FLING = 500;
 // Or a drag past this share of the panel's width.
 const DISMISS_SHARE = 0.35;
 // A swipe never starts on something the finger is using.
-const NO_DRAG = "input, textarea, select, [contenteditable='true'], [role='slider'], [data-drawer-no-drag]";
+const NO_DRAG =
+  "input, textarea, select, [contenteditable='true'], [role='slider'], [data-drawer-no-drag]";
 
 /** English defaults. Override per instance with `labels`, or app-wide with `LocaleProvider`. */
 export const drawerMessages = {
@@ -163,7 +164,7 @@ export function Drawer({
               {...gate}
               className={cn(
                 // Vertical scrolling stays native; only a sideways swipe drags.
-                "fixed inset-y-0 z-50 flex w-80 max-w-[85vw] touch-pan-y flex-col bg-background shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)] outline-none",
+                "fixed inset-y-0 z-50 flex w-80 max-w-[85vw] touch-pan-y flex-col overflow-hidden bg-background shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)] outline-none",
                 // Only the corners facing the page are rounded; the edge
                 // against the viewport stays square.
                 side === "right"

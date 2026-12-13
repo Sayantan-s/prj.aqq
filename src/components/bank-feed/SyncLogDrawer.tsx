@@ -33,7 +33,7 @@ export function SyncLogDrawer({
       onOpenChange={onOpenChange}
       side="right"
       ariaLabel="QuickBooks sync log and mirror"
-      className="w-full max-w-[540px] p-0"
+      className="w-full max-w-[540px] overflow-hidden p-0"
     >
       <div className="flex h-full flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-border bg-card/60 px-6 py-4">

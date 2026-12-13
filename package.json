@@ -13,7 +13,9 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
+    "@tanstack/react-virtual": "^3.14.34",
     "clsx": "^2.1.1",
+    "embla-carousel-react": "^8.6.0",
     "lucide-react": "^1.91.0",
     "motion": "^15.0.2",
     "next": "16.5.1",

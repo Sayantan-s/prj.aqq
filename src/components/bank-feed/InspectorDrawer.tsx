@@ -22,9 +22,18 @@ import { useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
+import { Checkbox } from "@/components/motion/checkbox";
 import { Drawer } from "@/components/motion/drawer";
 import { HoldActionButton } from "@/components/motion/hold-action-button";
+import { Input } from "@/components/motion/input";
 import { NumberTicker } from "@/components/motion/number-ticker";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/motion/select";
 import { CATEGORY_OPTIONS } from "@/lib/mock-data";
 import type { BankAccount, BankTransaction, SplitLine, TransactionActionType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -55,7 +64,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
       onOpenChange={onOpenChange}
       side="right"
       ariaLabel={tx ? `Inspect ${tx.cleanMerchant}` : "Transaction inspector"}
-      className="w-full max-w-[560px] p-0"
+      className="w-full max-w-[560px] overflow-hidden p-0"
     >
       {tx ? (
         <InspectorDrawerBody key={tx.id} {...props} tx={tx} />
@@ -89,6 +98,7 @@ function InspectorDrawerBody({
   const [composerOpen, setComposerOpen] = useState(false);
   const [showMoreFields, setShowMoreFields] = useState(false);
   const [matchSearch, setMatchSearch] = useState("");
+  const [openSplitSelectId, setOpenSplitSelectId] = useState<string | null>(null);
 
   const targetAbsAmount = Math.abs(tx.amount);
   const splitLines = tx.splitLines ?? [];
@@ -431,97 +441,95 @@ function InspectorDrawerBody({
                 <div className="space-y-3 rounded-xl border border-border bg-card/40 p-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label
-                        htmlFor="qbo-category"
-                        className="block text-[11px] font-medium text-muted-foreground"
-                      >
+                      <span className="block text-[11px] font-medium text-muted-foreground">
                         QBO Category / Account
-                      </label>
-                      <select
-                        id="qbo-category"
+                      </span>
+                      <Select
                         value={tx.proposedCategory}
-                        onChange={(e) =>
+                        onValueChange={(nextCategory) =>
                           onUpdateTx(tx.id, (prev) => ({
                             ...prev,
-                            proposedCategory: e.target.value,
+                            proposedCategory: nextCategory,
                             userEdited: true,
                             readiness:
                               prev.readiness === "missing_document" &&
-                              e.target.value !== "Uncategorized Expense"
+                              nextCategory !== "Uncategorized Expense"
                                 ? "ready"
                                 : prev.readiness,
                           }))
                         }
-                        className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
+                        className="mt-1"
                       >
-                        {CATEGORY_OPTIONS.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger className="h-9 rounded-lg px-2.5 text-xs font-medium">
+                          <SelectValue placeholder="Choose category" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <div className="max-h-56 overflow-y-auto">
+                            {CATEGORY_OPTIONS.map((cat) => (
+                              <SelectItem key={cat} value={cat} className="text-xs">
+                                {cat}
+                              </SelectItem>
+                            ))}
+                          </div>
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     <div>
-                      <label
-                        htmlFor="qbo-vendor"
-                        className="block text-[11px] font-medium text-muted-foreground"
-                      >
-                        Vendor / Payee
-                      </label>
-                      <input
+                      <Input
                         id="qbo-vendor"
+                        label="Vendor / Payee"
                         type="text"
                         value={tx.vendorName}
-                        onChange={(e) =>
+                        onChange={(value) =>
                           onUpdateTx(tx.id, (prev) => ({
                             ...prev,
-                            vendorName: e.target.value,
+                            vendorName: value,
                             userEdited: true,
                           }))
                         }
-                        className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:border-primary focus:outline-none"
+                        classNames={{
+                          root: "gap-1",
+                          label: "px-0 text-[11px] font-medium text-muted-foreground",
+                          field: "h-9 rounded-lg bg-background",
+                          input: "px-2.5 text-xs font-medium",
+                        }}
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="qbo-memo"
-                      className="block text-[11px] font-medium text-muted-foreground"
-                    >
-                      Memo / Description
-                    </label>
-                    <input
-                      id="qbo-memo"
-                      type="text"
-                      value={tx.memo}
-                      onChange={(e) =>
-                        onUpdateTx(tx.id, (prev) => ({
-                          ...prev,
-                          memo: e.target.value,
-                          userEdited: true,
-                        }))
-                      }
-                      className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
-                    />
-                  </div>
+                  <Input
+                    id="qbo-memo"
+                    label="Memo / Description"
+                    type="text"
+                    value={tx.memo}
+                    onChange={(value) =>
+                      onUpdateTx(tx.id, (prev) => ({
+                        ...prev,
+                        memo: value,
+                        userEdited: true,
+                      }))
+                    }
+                    classNames={{
+                      root: "gap-1",
+                      label: "px-0 text-[11px] font-medium text-muted-foreground",
+                      field: "h-9 rounded-lg bg-background",
+                      input: "px-2.5 text-xs",
+                    }}
+                  />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(tx.rememberRule)}
-                        onChange={(e) =>
-                          onUpdateTx(tx.id, (prev) => ({
-                            ...prev,
-                            rememberRule: e.target.checked,
-                          }))
-                        }
-                        className="size-3.5 rounded border-border accent-primary"
-                      />
-                      Remember for future {tx.cleanMerchant} charges
-                    </label>
+                    <Checkbox
+                      checked={Boolean(tx.rememberRule)}
+                      onCheckedChange={(checked) =>
+                        onUpdateTx(tx.id, (prev) => ({
+                          ...prev,
+                          rememberRule: checked,
+                        }))
+                      }
+                      label={`Remember for future ${tx.cleanMerchant} charges`}
+                      className="gap-2 text-[11px] text-muted-foreground"
+                    />
                     <button
                       type="button"
                       onClick={() => setShowMoreFields((v) => !v)}
@@ -596,17 +604,19 @@ function InspectorDrawerBody({
                     );
                   })}
 
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input
-                      type="text"
-                      value={matchSearch}
-                      onChange={(e) => setMatchSearch(e.target.value)}
-                      placeholder="Search QBO for another Bill Payment or Transfer..."
-                      aria-label="Search QuickBooks entries"
-                      className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
-                    />
-                  </div>
+                  <Input
+                    type="text"
+                    value={matchSearch}
+                    onChange={setMatchSearch}
+                    placeholder="Search QBO for another Bill Payment or Transfer..."
+                    aria-label="Search QuickBooks entries"
+                    leftIcon={<Search className="size-3.5" />}
+                    classNames={{
+                      field: "h-8 rounded-lg bg-background",
+                      input: "pl-8 text-xs",
+                      leftIcon: "left-2.5",
+                    }}
+                  />
                 </div>
               )}
 
@@ -685,43 +695,62 @@ function InspectorDrawerBody({
                         {splitLines.map((line) => (
                           <div
                             key={line.id}
-                            className="grid grid-cols-12 items-center gap-1.5 rounded-lg border border-border bg-background p-2"
+                            className={cn(
+                              "relative grid grid-cols-12 items-center gap-1.5 rounded-lg border border-border bg-background p-2",
+                              openSplitSelectId === line.id && "z-30",
+                            )}
                           >
-                            <select
-                              aria-label="Split line category"
+                            <Select
                               value={line.category}
-                              onChange={(e) =>
-                                handleSplitLineChange(line.id, { category: e.target.value })
+                              open={openSplitSelectId === line.id}
+                              onOpenChange={(isOpen) =>
+                                setOpenSplitSelectId(isOpen ? line.id : null)
                               }
-                              className="col-span-5 h-7 rounded border border-border bg-card/50 px-1.5 text-[11px]"
+                              onValueChange={(nextCategory) =>
+                                handleSplitLineChange(line.id, { category: nextCategory })
+                              }
+                              className="col-span-5"
                             >
-                              {CATEGORY_OPTIONS.map((cat) => (
-                                <option key={cat} value={cat}>
-                                  {cat}
-                                </option>
-                              ))}
-                            </select>
-                            <input
+                              <SelectTrigger className="h-7 rounded-md bg-card/50 px-2 text-[11px]">
+                                <SelectValue placeholder="Category" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <div className="max-h-52 overflow-y-auto">
+                                  {CATEGORY_OPTIONS.map((cat) => (
+                                    <SelectItem key={cat} value={cat} className="text-[11px]">
+                                      {cat}
+                                    </SelectItem>
+                                  ))}
+                                </div>
+                              </SelectContent>
+                            </Select>
+                            <Input
                               type="text"
                               aria-label="Split line memo"
                               value={line.memo}
                               placeholder="Memo"
-                              onChange={(e) =>
-                                handleSplitLineChange(line.id, { memo: e.target.value })
-                              }
-                              className="col-span-3 h-7 rounded border border-border bg-card/50 px-1.5 text-[11px]"
+                              onChange={(value) => handleSplitLineChange(line.id, { memo: value })}
+                              classNames={{
+                                root: "col-span-3",
+                                field: "h-7 rounded-md bg-card/50",
+                                input: "px-1.5 text-[11px]",
+                              }}
                             />
-                            <input
+                            <Input
                               type="number"
                               step="0.01"
                               aria-label="Split line amount"
-                              value={line.amount}
-                              onChange={(e) =>
+                              value={String(line.amount)}
+                              onChange={(value) =>
                                 handleSplitLineChange(line.id, {
-                                  amount: parseFloat(e.target.value) || 0,
+                                  amount: parseFloat(value) || 0,
                                 })
                               }
-                              className="col-span-3 h-7 rounded border border-border bg-card/50 px-1.5 text-right text-[11px] font-semibold tabular-nums"
+                              classNames={{
+                                root: "col-span-3",
+                                field: "h-7 rounded-md bg-card/50",
+                                input: "px-1.5 text-right text-[11px] font-semibold tabular-nums",
+                              }}
                             />
                             <button
                               type="button"
@@ -816,13 +845,17 @@ function InspectorDrawerBody({
 
                   {tx.readiness !== "waiting_on_client" && (
                     <div className="flex gap-2">
-                      <input
+                      <Input
                         type="text"
                         aria-label="Client question message"
                         value={questionDraft}
-                        onChange={(e) => setQuestionDraft(e.target.value)}
+                        onChange={setQuestionDraft}
                         placeholder="Ask the client what this charge was for..."
-                        className="h-8 flex-1 rounded-lg border border-border bg-background px-2.5 text-xs focus:border-primary focus:outline-none"
+                        classNames={{
+                          root: "flex-1",
+                          field: "h-8 rounded-lg bg-background",
+                          input: "px-2.5 text-xs",
+                        }}
                       />
                       <Button
                         size="sm"
