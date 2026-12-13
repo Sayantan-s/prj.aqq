@@ -12,6 +12,13 @@ import { isApiFailure } from "@/lib/api";
 import { client } from "@/lib/api/generated/client.gen";
 import * as api from "@/lib/api/generated/sdk.gen";
 import type { ErrorCode } from "@/lib/bank-feed/contracts";
+import {
+  DEFAULT_PLACE,
+  LAST_PLACE_COOKIE,
+  parsePlace,
+  type Place,
+  placeToSearch,
+} from "@/lib/bank-feed/place";
 
 const PORT = Number(process.env.API_TEST_PORT ?? 3199);
 const BASE = `http://localhost:${PORT}`;
@@ -22,7 +29,10 @@ let server: ChildProcess;
 client.setConfig({ baseUrl: BASE });
 client.interceptors.response.use(async (response) => {
   const text = await response.clone().text();
-  assert.ok(!/faultTriggerOnApprove|pendingReply/.test(text), "demo scripting reached the client");
+  assert.ok(
+    !/faultTriggerOnApprove|pendingReply|unreadReplies|"qboEntry"|postedSyncToken/.test(text),
+    "demo scripting reached the client",
+  );
   const envelope = JSON.parse(text);
   assert.deepEqual(Object.keys(envelope).toSorted(), ["data", "error", "requestId", "success"]);
   assert.equal(envelope.success, response.ok);
@@ -59,6 +69,19 @@ const acme = { path: { clientId: "acme" } };
 const visa = { path: { clientId: "acme", accountId: "visa" } };
 const approve = (...transactionIds: string[]) =>
   api.approveTransactions({ ...acme, body: { transactionIds } });
+
+const undo = (transactionId: string, overwriteSyncToken?: string) =>
+  api.undoTransaction({ ...tx(transactionId), body: { overwriteSyncToken } });
+
+/** Changes an entry the way someone working directly in QuickBooks would. */
+function editInQuickBooks(transactionId: string, change: object) {
+  const state = JSON.parse(readFileSync(stateFile, "utf8"));
+  Object.assign(
+    state.transactions.find((t: { id: string }) => t.id === transactionId).qboEntry,
+    change,
+  );
+  writeFileSync(stateFile, JSON.stringify(state));
+}
 
 async function fails(call: Promise<unknown>, code: ErrorCode) {
   const failure = await call.then(
@@ -115,8 +138,8 @@ test("a match links to the existing entry, and undo leaves that entry alone", as
   assert.equal(picked.data.data.readiness, "ready");
   const { results } = (await approve("tx-vendor-2400")).data.data;
   assert.equal(results[0].transaction.qboEntryId, "Bill Payment #104");
-  const undone = (await api.undoTransaction(tx("tx-vendor-2400"))).data.data;
-  assert.equal(undone.effect, "match_removed");
+  const undone = (await undo("tx-vendor-2400")).data.data;
+  assert.deepEqual([undone.outcome, undone.effect], ["undone", "match_removed"]);
   assert.deepEqual([undone.transaction.readiness, undone.transaction.qboEntryId], ["ready", null]);
 });
 
@@ -182,6 +205,39 @@ test("a nudge on a row that is already waiting gets a reply", async () => {
   assert.match(messages[0].message.text, /catering/);
 });
 
+test("conversations span clients and track what is unread", async () => {
+  const find = async (id: string) =>
+    (await api.listConversations()).data.data.find((c) => c.transactionId === id);
+
+  const seeded = (await api.listConversations()).data.data;
+  assert.ok(new Set(seeded.map((c) => c.clientId)).size > 1);
+  const times = seeded.map((c) => c.messages.at(-1)!.timestamp);
+  assert.deepEqual(times, times.toSorted().toReversed(), "latest message first");
+  assert.equal((await find("ks-roasters-replied"))?.unreadCount, 1);
+  assert.equal(await find("tx-amazon-86"), undefined);
+
+  const { cursor } = (await api.listIncomingMessages()).data.data;
+  await api.askClient({ ...tx("tx-amazon-86"), body: { text: "What was this for?" } });
+  assert.equal((await find("tx-amazon-86"))?.unreadCount, 0);
+
+  let sawTyping = false;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const { data } = (await api.listIncomingMessages({ query: { after: cursor } })).data;
+    if (data.messages.length > 0) {
+      assert.deepEqual(data.typingTransactionIds, [], "typing must stop when the reply lands");
+      break;
+    }
+    sawTyping ||= data.typingTransactionIds.includes("tx-amazon-86");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  assert.ok(sawTyping, "the client never showed as typing");
+  assert.equal((await find("tx-amazon-86"))?.unreadCount, 1);
+
+  const read = (await api.markConversationRead(tx("tx-amazon-86"))).data.data;
+  assert.deepEqual([read.unreadCount, read.messages.length], [0, 2]);
+  assert.equal((await find("tx-amazon-86"))?.unreadCount, 0);
+});
+
 test("ten approvals: nine clear, one is finished without a second entry", async () => {
   const ready = (await api.listTransactions({ ...acme, query: { readiness: ["ready"] } })).data
     .data;
@@ -199,8 +255,8 @@ test("ten approvals: nine clear, one is finished without a second entry", async 
   assert.equal(finished.readiness, "cleared_in_qbo");
   assert.equal(finished.qboEntryId, pending.qboEntryId);
 
-  const undone = (await api.undoTransaction(tx("tx-datadog-320"))).data.data;
-  assert.equal(undone.effect, "entry_voided");
+  const undone = (await undo("tx-datadog-320")).data.data;
+  assert.deepEqual([undone.outcome, undone.effect], ["undone", "entry_voided"]);
   assert.equal((await approve("tx-datadog-320")).data.data.clearedCount, 1);
 });
 
@@ -209,6 +265,115 @@ test("re-check confirms an earlier post with the same entry", async () => {
   await fails(api.finishMatch(row), "INVALID_STATE");
   const { data } = (await api.recheckTransaction(row)).data;
   assert.deepEqual([data.readiness, data.qboEntryId], ["cleared_in_qbo", "QBO-EXP-#8845"]);
+});
+
+test("undo stops on a reconciled or closed entry and changes nothing", async () => {
+  for (const [id, block] of [
+    ["tx-staples-94", { reason: "reconciled", statementEndDate: "2026-12-05" }],
+    ["tx-adobe-240", { reason: "period_closed", closedThrough: "2026-10-31" }],
+  ] as const) {
+    const before = (await api.getTransaction(tx(id))).data.data;
+    const result = (await undo(id, "0")).data.data;
+    assert.deepEqual([result.outcome, result.effect], ["blocked", null]);
+    assert.deepEqual(result.transaction, { ...before, undoBlock: block });
+    assert.deepEqual((await api.getTransaction(tx(id))).data.data.undoBlock, block);
+  }
+});
+
+test("undo shows edits made in QuickBooks and only discards the version seen", async () => {
+  const id = "tx-zoom-160";
+  const first = (await undo(id)).data.data;
+  assert.equal(first.outcome, "edited_in_qbo");
+  const block = first.transaction.undoBlock;
+  assert.ok(block?.reason === "edited_in_qbo");
+  assert.deepEqual(
+    block.changes.map((c) => c.field),
+    ["category", "memo"],
+  );
+  assert.deepEqual(
+    [block.changes[0].posted, block.changes[0].current],
+    ["Telecom & Internet", "Software Expense"],
+  );
+
+  editInQuickBooks(id, { syncToken: "2", vendor: "Zoom Communications" });
+  const stale = (await undo(id, block.syncToken)).data.data;
+  assert.equal(stale.outcome, "edited_in_qbo");
+  const fresh = stale.transaction.undoBlock;
+  assert.ok(fresh?.reason === "edited_in_qbo");
+  assert.deepEqual([fresh.syncToken, fresh.changes.length], ["2", 3]);
+
+  // A lock outranks the edit, so it can't be forced.
+  editInQuickBooks(id, { reconciledThrough: "2026-12-05" });
+  assert.equal((await undo(id, "2")).data.data.outcome, "blocked");
+  editInQuickBooks(id, { reconciledThrough: null });
+
+  const forced = (await undo(id, "2")).data.data;
+  assert.deepEqual([forced.outcome, forced.effect], ["undone", "entry_voided"]);
+  assert.deepEqual([forced.transaction.readiness, forced.transaction.undoBlock], ["ready", null]);
+});
+
+test("accepting the QuickBooks version copies it and allows a later undo", async () => {
+  const id = "tx-zoom-160";
+  await fails(api.acceptQboVersion({ ...tx(id), body: { syncToken: "1" } }), "INVALID_STATE");
+  await undo(id);
+  const stale = await api.acceptQboVersion({ ...tx(id), body: { syncToken: "0" } });
+  assert.equal(stale.data.data.accepted, false);
+  const { accepted, transaction } = (
+    await api.acceptQboVersion({ ...tx(id), body: { syncToken: "1" } })
+  ).data.data;
+  assert.ok(accepted);
+  assert.deepEqual(
+    [transaction.readiness, transaction.proposedCategory, transaction.undoBlock],
+    ["cleared_in_qbo", "Software Expense", null],
+  );
+  assert.equal((await undo(id)).data.data.outcome, "undone");
+});
+
+test("edits to a matched bill payment don't stop the match being undone", async () => {
+  const id = "tx-vendor-2400";
+  await api.updateTransaction({ ...tx(id), body: { selectedMatchId: "cand-104" } });
+  await approve(id);
+  editInQuickBooks(id, { syncToken: "5", memo: "Edited" });
+  assert.equal((await undo(id)).data.data.effect, "match_removed");
+});
+
+test("a correction posts once, after approval, and then rules out undo", async () => {
+  const row = tx("tx-adobe-240");
+  const body = { toCategory: "Software Expense", memo: "Wrong category in October" } as const;
+  await fails(api.saveCorrection({ ...tx("tx-slack-180"), body }), "INVALID_STATE");
+  await fails(api.approveCorrection(row), "INVALID_STATE");
+  await fails(
+    api.saveCorrection({ ...row, body: { ...body, toCategory: "Office Supplies" } }),
+    "INVALID_REQUEST",
+  );
+
+  const draftCount = async () =>
+    (await api.listClients()).data.data.find((c) => c.id === "acme")!.stats.correctionDraftCount;
+  await api.saveCorrection({ ...row, body });
+  assert.equal(await draftCount(), 1);
+  assert.equal((await api.discardCorrection(row)).data.data.correction, null);
+  const draft = (await api.saveCorrection({ ...row, body })).data.data;
+  assert.deepEqual([draft.correction?.status, draft.correction?.qboEntryId], ["draft", null]);
+
+  const attempts = await Promise.allSettled([
+    api.approveCorrection(row),
+    api.approveCorrection(row),
+  ]);
+  assert.deepEqual(attempts.map((a) => a.status).toSorted(), ["fulfilled", "rejected"]);
+  const posted = (await api.getTransaction(row)).data.data;
+  assert.deepEqual(
+    [posted.correction?.status, posted.correction?.amount, posted.correction?.fromCategory],
+    ["posted", 239.88, "Office Supplies"],
+  );
+  assert.match(posted.correction!.qboEntryId!, /^QBO-JE-#/);
+  assert.ok(posted.correction!.date > "2026-10-31");
+  assert.deepEqual([posted.readiness, posted.qboEntryId], ["cleared_in_qbo", "QBO-EXP-#8702"]);
+  const entries = (await api.listSyncLogs(acme)).data.data.filter((l) =>
+    l.title.startsWith("Correction Posted"),
+  );
+  assert.equal(entries.length, 1);
+  assert.equal(await draftCount(), 0);
+  assert.equal((await undo("tx-adobe-240")).data.data.transaction.undoBlock?.reason, "corrected");
 });
 
 test("a payroll split needs its report and must balance", async () => {
@@ -290,6 +455,61 @@ test("a reset wins over an approval that is still running", async () => {
   assert.deepEqual(counts, { clients: 12, accounts: 34, transactions: 1244, logs: 9 });
   await running;
   assert.equal((await api.getTransaction(tx("tx-figma-120"))).data.data.readiness, "ready");
+});
+
+/** Opens an address the way a returning browser would, without following the redirect. */
+const visit = (address: string, lastPlace?: string) =>
+  fetch(`${BASE}${address}`, {
+    redirect: "manual",
+    headers:
+      lastPlace === undefined
+        ? {}
+        : { Cookie: `${LAST_PLACE_COOKIE}=${encodeURIComponent(lastPlace)}` },
+  });
+
+async function resumesAt(address: string, lastPlace?: string) {
+  const response = await visit(address, lastPlace);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const url = new URL(response.headers.get("Location")!, BASE);
+  assert.equal(url.origin + url.pathname, `${BASE}/`);
+  return url.search;
+}
+
+test("a place survives the trip through the URL, and junk falls back to defaults", () => {
+  const place: Place = {
+    client: "kestrel",
+    view: "table",
+    account: "visa",
+    tab: "review",
+    q: "café & co = 50%",
+    row: "ks-venmo-410",
+    chat: "inbox",
+    log: true,
+  };
+  assert.deepEqual(parsePlace(new URLSearchParams(placeToSearch(place))), place);
+  assert.equal(placeToSearch(DEFAULT_PLACE), "?client=acme");
+  const junk = new URLSearchParams("client=../x&view=grid&account=a/b&tab=no&row=<b>&log=yes");
+  assert.deepEqual(parsePlace(junk), DEFAULT_PLACE);
+});
+
+test("the bare address resumes the last place, and only ever inside the app", async () => {
+  const last = "?client=kestrel&view=table&row=ks-venmo-410";
+  assert.equal(await resumesAt("/"), "?client=acme");
+  assert.equal(await resumesAt("/", last), last);
+  for (const bad of ["https://evil.example/?client=x/y", "//evil.example", "%E0%A4%A", ""]) {
+    assert.equal(await resumesAt("/", bad), "?client=acme");
+  }
+  // A link to somewhere wins over the last place.
+  assert.equal((await visit("/?client=acme", last)).status, 200);
+});
+
+test("the server sends the right view first, so returning doesn't flash the board", async () => {
+  const table = await (await visit("/?client=acme&view=table&q=figma")).text();
+  assert.match(table, /Search merchant, bank text/);
+  assert.match(table, /value="figma"/);
+  assert.doesNotMatch(table, /P0 · Sync/);
+  assert.match(await (await visit("/?client=acme")).text(), /P0 · Sync/);
 });
 
 test("changes survive a restart", async () => {

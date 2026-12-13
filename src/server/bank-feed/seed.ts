@@ -1,11 +1,12 @@
 import {
   type Account,
+  categorySchema,
   type IncomingMessage,
   type SyncLog,
   type Transaction,
   transactionSchema,
 } from "@/lib/bank-feed/contracts";
-import type { BankTransaction } from "@/lib/types";
+import type { BankTransaction } from "./seed-types";
 import {
   INITIAL_ACCOUNTS,
   INITIAL_SYNC_LOGS,
@@ -13,7 +14,7 @@ import {
   MISSING_SYNC_ROWS,
 } from "./seed-data";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 4;
 
 /** A reply on its way. Remembers the proposal when asked, so later edits aren't overwritten. */
 interface PendingReply {
@@ -22,10 +23,42 @@ interface PendingReply {
   memo: string;
 }
 
+/** The entry as QuickBooks holds it now, which people can change without Aqqrue knowing. */
+export interface QboEntry {
+  /** QuickBooks changes this on every edit. */
+  syncToken: string;
+  vendor: string;
+  category: Transaction["proposedCategory"];
+  memo: string;
+  splitLines: Transaction["splitLines"];
+  editedBy: string;
+  editedAt: string;
+  reconciledThrough: string | null;
+}
+
 /** A transaction plus the demo's scripting, which must never reach the client. */
 export interface StoredTransaction extends Transaction {
   faultTriggerOnApprove: "partial_match_fail" | null;
   pendingReply: PendingReply | null;
+  /** Client messages the accountant hasn't opened. */
+  unreadReplies: number;
+  qboEntry: QboEntry | null;
+  /** The version Aqqrue posted or last accepted. */
+  postedSyncToken: string | null;
+}
+
+/** The entry QuickBooks holds right after Aqqrue posts the row. */
+export function newQboEntry(tx: Transaction, at: string): QboEntry {
+  return {
+    syncToken: "0",
+    vendor: tx.vendorName,
+    category: tx.proposedCategory,
+    memo: tx.memo,
+    splitLines: structuredClone(tx.splitLines),
+    editedBy: "Aqqrue",
+    editedAt: at,
+    reconciledThrough: null,
+  };
 }
 
 export interface DemoState {
@@ -75,11 +108,28 @@ function toStored(raw: BankTransaction, now: Date): StoredTransaction {
     qboEntryId: raw.qboEntryId ?? null,
     qboCheckStatus: raw.qboCheckStatus ?? null,
     qboSyncNote: raw.qboSyncNote ?? null,
+    undoBlock: null,
+    correction: null,
   });
+  const posted = transaction.qboEntryId ? newQboEntry(transaction, now.toISOString()) : null;
+  const edit = raw.editedInQbo;
   return {
     ...transaction,
     faultTriggerOnApprove: raw.faultTriggerOnApprove ?? null,
     pendingReply: null,
+    unreadReplies: transaction.readiness === "client_replied" ? 1 : 0,
+    postedSyncToken: posted && posted.syncToken,
+    qboEntry: posted && {
+      ...posted,
+      reconciledThrough: raw.reconciledThrough ?? null,
+      ...(edit && {
+        syncToken: "1",
+        category: categorySchema.parse(edit.proposedCategory ?? posted.category),
+        memo: edit.memo ?? posted.memo,
+        editedBy: edit.by,
+        editedAt: fromLabel(edit.agoLabel, now),
+      }),
+    },
   };
 }
 

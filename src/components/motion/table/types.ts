@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { TableMessages } from "./messages";
 
 export type SortDirection = "asc" | "desc";
@@ -21,6 +21,8 @@ export type TableColumn<T> = {
   align?: "left" | "center" | "right";
   /** Column width as a CSS length, e.g. "160px" or "20%". Omit to share remaining space equally. */
   width?: string;
+  /** Placeholder for this column's cells while loading, in place of the default bar. */
+  skeleton?: ReactNode;
   /** Custom cell renderer. Falls back to `row[key]`. */
   cell?: (row: T) => ReactNode;
   /** Render an inline text input for this column's cells (ignored when `cell` is set). */
@@ -78,6 +80,8 @@ export interface TableProps<T> {
   rowHeight?: number;
   /** Scroll viewport height in px. */
   height?: number;
+  /** Receives the element that scrolls, to read or set its position. */
+  scrollRef?: RefObject<HTMLDivElement | null>;
   /** Rows rendered above/below the viewport. */
   overscan?: number;
   /** Fires when the viewport scrolls near the bottom - load the next page. */

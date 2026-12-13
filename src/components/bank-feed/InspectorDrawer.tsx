@@ -2,19 +2,16 @@
 
 import {
   AlertTriangle,
-  CheckCircle2,
   GitMerge,
   Link2,
   MessageSquare,
   Plus,
   RefreshCw,
   Search,
-  Send,
   ShieldCheck,
   Sparkles,
   Split,
   Trash2,
-  Undo2,
   Upload,
   X,
 } from "lucide-react";
@@ -24,7 +21,6 @@ import { Button } from "@/components/motion/button/base";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
 import { Checkbox } from "@/components/motion/checkbox";
 import { Drawer } from "@/components/motion/drawer";
-import { HoldActionButton } from "@/components/motion/hold-action-button";
 import { Input } from "@/components/motion/input";
 import { NumberTicker } from "@/components/motion/number-ticker";
 import {
@@ -34,25 +30,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/motion/select";
-import { CATEGORY_OPTIONS } from "@/lib/mock-data";
-import type { BankAccount, BankTransaction, SplitLine, TransactionActionType } from "@/lib/types";
+import type { Account, SplitLine } from "@/lib/api";
+import { parseContact } from "@/components/messenger/conversation";
+import { CATEGORIES } from "@/lib/bank-feed/constants";
 import { cn } from "@/lib/utils";
 import { formatMoney, formatSignedMoney } from "./format";
+import { RelativeTime } from "./relative-time";
+import { InspectorSkeleton } from "./skeletons";
+import type { EditRow, FeedRow } from "./types";
+import { type UndoActions, UndoPanel } from "./UndoPanel";
 
 interface InspectorDrawerProps {
-  tx: BankTransaction | null;
-  account?: BankAccount;
+  tx: FeedRow | null;
+  account?: Account;
   clientContactName: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onUpdateTx: (txId: string, updater: (prev: BankTransaction) => BankTransaction) => void;
-  onSendClientQuestion: (txId: string, question: string) => void;
-  onSimulateClientReply: (txId: string) => void;
+  onEdit: EditRow;
+  onAskClient: (txId: string) => void;
   onProvidePayrollReport: (txId: string) => void;
   onApproveSingle: (txId: string) => void;
   onFinishMatchingQbo: (txId: string) => void;
   onRecheckQboStatus: (txId: string) => void;
-  onUndoSync: (txId: string) => void;
+  undoActions: UndoActions;
 }
 
 export function InspectorDrawer(props: InspectorDrawerProps) {
@@ -69,7 +69,17 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
       {tx ? (
         <InspectorDrawerBody key={tx.id} {...props} tx={tx} />
       ) : (
-        <div className="p-6 text-xs text-muted-foreground">Select a transaction to inspect.</div>
+        <>
+          <InspectorSkeleton />
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close inspector"
+            className="absolute top-[26px] right-6 flex size-8 press items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </>
       )}
     </Drawer>
   );
@@ -80,39 +90,32 @@ function InspectorDrawerBody({
   account,
   clientContactName,
   onOpenChange,
-  onUpdateTx,
-  onSendClientQuestion,
-  onSimulateClientReply,
+  onEdit,
+  onAskClient,
   onProvidePayrollReport,
   onApproveSingle,
   onFinishMatchingQbo,
   onRecheckQboStatus,
-  onUndoSync,
-}: Omit<InspectorDrawerProps, "tx" | "open"> & { tx: BankTransaction }) {
-  const defaultQuestion =
-    tx.id === "tx-amazon-86"
-      ? "Hi Maya — was this $86.00 Amazon purchase for office supplies or a personal expense?"
-      : `Hi ${clientContactName.split(" ")[0]} — can you clarify what this $${formatMoney(tx.amount)} ${tx.cleanMerchant} charge on ${tx.date} was for?`;
-
-  const [questionDraft, setQuestionDraft] = useState(defaultQuestion);
-  const [composerOpen, setComposerOpen] = useState(false);
+  undoActions,
+}: Omit<InspectorDrawerProps, "tx" | "open"> & { tx: FeedRow }) {
   const [showMoreFields, setShowMoreFields] = useState(false);
   const [matchSearch, setMatchSearch] = useState("");
   const [openSplitSelectId, setOpenSplitSelectId] = useState<string | null>(null);
 
   const targetAbsAmount = Math.abs(tx.amount);
-  const splitLines = tx.splitLines ?? [];
+  const { splitLines } = tx;
   const splitSum = splitLines.reduce((sum, l) => sum + Number(l.amount || 0), 0);
   const splitDiff = Number((targetAbsAmount - splitSum).toFixed(2));
   const isSplitBalanced =
     tx.proposedAction !== "split" || (splitLines.length > 0 && Math.abs(splitDiff) < 0.01);
 
+  const needsReport = tx.savedTask !== null && !tx.reportAttached;
+
   const canApproveNow =
-    (tx.readiness === "ready" ||
-      tx.readiness === "client_replied" ||
-      tx.readiness === "needs_choice") &&
+    (tx.readiness === "ready" || tx.readiness === "client_replied") &&
+    tx.vendorName.trim() !== "" &&
     isSplitBalanced &&
-    !(tx.proposedAction === "split" && !tx.reportAttached) &&
+    !(tx.proposedAction === "split" && needsReport) &&
     !(tx.proposedAction === "match" && !tx.selectedMatchId);
 
   const approveButtonState: ButtonState =
@@ -122,87 +125,45 @@ function InspectorDrawerBody({
         ? "success"
         : "idle";
 
-  const hasMatchCandidates = (tx.matchCandidates?.length ?? 0) > 0;
-  const latestClientReply = [...(tx.clientMessages ?? [])]
-    .reverse()
-    .find((m) => m.sender === "client");
-  const latestQuestion = [...(tx.clientMessages ?? [])]
-    .reverse()
-    .find((m) => m.sender === "accountant");
+  const hasMatchCandidates = tx.matchCandidates.length > 0;
+  const latestClientReply = [...tx.clientMessages].reverse().find((m) => m.sender === "client");
+  const latestQuestion = [...tx.clientMessages].reverse().find((m) => m.sender === "accountant");
 
-  const showClientSection =
-    (tx.readiness === "missing_document" && tx.proposedAction !== "split") ||
-    tx.readiness === "waiting_on_client" ||
-    tx.readiness === "client_replied" ||
-    (tx.clientMessages?.length ?? 0) > 0 ||
-    composerOpen;
+  const contact = parseContact(clientContactName);
 
-  const handleActionChange = (nextAction: TransactionActionType) => {
-    onUpdateTx(tx.id, (prev) => {
-      const next: BankTransaction = {
-        ...prev,
-        proposedAction: nextAction,
-        userEdited: true,
-      };
-      if (nextAction === "split" && (!prev.splitLines || prev.splitLines.length === 0)) {
-        next.splitLines = [
-          {
-            id: `sl-${Date.now()}-1`,
-            category: prev.proposedCategory || "Software Expense",
-            memo: prev.memo,
-            amount: Math.abs(prev.amount),
-          },
-        ];
-        next.reportAttached = true;
-      }
-      if (nextAction === "categorize" && prev.readiness === "needs_choice") {
-        next.readiness = "ready";
-      }
-      return next;
-    });
-  };
+  const saveSplitLines = (lines: SplitLine[], when?: "now" | "after-typing") =>
+    onEdit(tx.id, { splitLines: lines }, when);
 
-  const handleSplitLineChange = (lineId: string, patch: Partial<SplitLine>) => {
-    onUpdateTx(tx.id, (prev) => ({
-      ...prev,
-      userEdited: true,
-      splitLines: (prev.splitLines ?? []).map((l) => (l.id === lineId ? { ...l, ...patch } : l)),
-    }));
-  };
+  const handleSplitLineChange = (
+    lineId: string,
+    patch: Partial<SplitLine>,
+    when?: "now" | "after-typing",
+  ) =>
+    saveSplitLines(
+      splitLines.map((l) => (l.id === lineId ? { ...l, ...patch } : l)),
+      when,
+    );
 
   const handleAssignRemainingToLast = () => {
-    if (splitLines.length === 0) return;
-    const lastId = splitLines[splitLines.length - 1].id;
-    const nextVal = Math.max(
-      0,
-      Number((splitLines[splitLines.length - 1].amount + splitDiff).toFixed(2)),
-    );
-    handleSplitLineChange(lastId, { amount: nextVal });
+    const last = splitLines.at(-1);
+    if (!last) return;
+    const amount = Math.max(0, Number((last.amount + splitDiff).toFixed(2)));
+    handleSplitLineChange(last.id, { amount });
   };
 
-  const handleAddSplitLine = () => {
-    onUpdateTx(tx.id, (prev) => ({
-      ...prev,
-      userEdited: true,
-      splitLines: [
-        ...(prev.splitLines ?? []),
-        {
-          id: `sl-${Date.now()}`,
-          category: "Office Supplies",
-          memo: "",
-          amount: Math.max(0, splitDiff),
-        },
-      ],
-    }));
-  };
+  const handleAddSplitLine = () =>
+    saveSplitLines([
+      ...splitLines,
+      {
+        id: crypto.randomUUID(),
+        category: "Office Supplies",
+        memo: "",
+        amount: Math.max(0, splitDiff),
+      },
+    ]);
 
-  const handleRemoveSplitLine = (lineId: string) => {
-    onUpdateTx(tx.id, (prev) => ({
-      ...prev,
-      userEdited: true,
-      splitLines: (prev.splitLines ?? []).filter((l) => l.id !== lineId),
-    }));
-  };
+  const handleRemoveSplitLine = (lineId: string) =>
+    saveSplitLines(splitLines.filter((l) => l.id !== lineId));
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -250,7 +211,12 @@ function InspectorDrawerBody({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5" data-drawer-no-drag>
+      <div
+        className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
+        data-drawer-no-drag
+        // What is being posted must not change underneath it.
+        inert={tx.readiness === "syncing_to_qbo"}
+      >
         {/* AI Reasoning Callout */}
         <div className="rounded-xl border border-border bg-card/60 p-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -262,7 +228,9 @@ function InspectorDrawerBody({
               {tx.aiConfidence}% AI confidence
             </span>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{tx.aiExplanation}</p>
+          <p className="mt-1.5 min-h-[2lh] text-xs leading-relaxed text-muted-foreground">
+            {tx.aiExplanation}
+          </p>
         </div>
 
         {/* 3-BLOCK ZERO-FRICTION RESUME WHEN CLIENT REPLIED */}
@@ -273,7 +241,7 @@ function InspectorDrawerBody({
                 Client Replied · Zero-Friction Resume
               </AnimatedBadge>
               <span className="text-[11px] font-medium text-sky-700 dark:text-sky-300">
-                {latestClientReply.timestamp}
+                <RelativeTime value={latestClientReply.timestamp} />
               </span>
             </div>
 
@@ -341,48 +309,8 @@ function InspectorDrawerBody({
           </div>
         )}
 
-        {/* CLEARED IN QBO + CONFIRMED HOLD-TO-UNDO */}
         {(tx.readiness === "cleared_in_qbo" || tx.readiness === "undoing_qbo") && (
-          <div className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50/60 p-4 dark:border-emerald-900 dark:bg-emerald-950/20">
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
-              <div>
-                <p className="text-xs font-semibold text-foreground">
-                  Synced &amp; Cleared in QuickBooks ({tx.qboEntryId})
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  {tx.qboSyncNote ?? 'Moved from QBO "For Review" to "Categorized".'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
-              <p className="max-w-xs text-[11px] leading-snug text-muted-foreground">
-                Undo is only marked complete after QBO confirms both unmatching the bank row and
-                voiding {tx.qboEntryId}.
-              </p>
-              {tx.readiness === "undoing_qbo" ? (
-                <AnimatedBadge status="loading" size="md">
-                  Confirming QBO Undo...
-                </AnimatedBadge>
-              ) : (
-                <HoldActionButton
-                  type="horizontal"
-                  holdDuration={1100}
-                  holdingLabel="Keep holding..."
-                  completeLabel="Unmatching..."
-                  onHoldComplete={() => onUndoSync(tx.id)}
-                  className="h-9 rounded-lg border border-rose-300 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
-                  fillClassName="bg-rose-600/20"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Undo2 className="size-3.5" />
-                    Hold to Undo in QBO
-                  </span>
-                </HoldActionButton>
-              )}
-            </div>
-          </div>
+          <UndoPanel tx={tx} actions={undoActions} />
         )}
 
         {/* ACTIVE EDITORS */}
@@ -407,7 +335,7 @@ function InspectorDrawerBody({
                       <button
                         key={id}
                         type="button"
-                        onClick={() => handleActionChange(id)}
+                        onClick={() => onEdit(tx.id, { proposedAction: id })}
                         className={cn(
                           "flex press items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors duration-150",
                           active
@@ -446,18 +374,10 @@ function InspectorDrawerBody({
                       </span>
                       <Select
                         value={tx.proposedCategory}
-                        onValueChange={(nextCategory) =>
-                          onUpdateTx(tx.id, (prev) => ({
-                            ...prev,
-                            proposedCategory: nextCategory,
-                            userEdited: true,
-                            readiness:
-                              prev.readiness === "missing_document" &&
-                              nextCategory !== "Uncategorized Expense"
-                                ? "ready"
-                                : prev.readiness,
-                          }))
-                        }
+                        onValueChange={(value) => {
+                          const category = CATEGORIES.find((c) => c === value);
+                          if (category) onEdit(tx.id, { proposedCategory: category });
+                        }}
                         className="mt-1"
                       >
                         <SelectTrigger className="h-9 rounded-lg px-2.5 text-xs font-medium">
@@ -465,7 +385,7 @@ function InspectorDrawerBody({
                         </SelectTrigger>
                         <SelectContent>
                           <div className="max-h-56 overflow-y-auto">
-                            {CATEGORY_OPTIONS.map((cat) => (
+                            {CATEGORIES.map((cat) => (
                               <SelectItem key={cat} value={cat} className="text-xs">
                                 {cat}
                               </SelectItem>
@@ -481,13 +401,8 @@ function InspectorDrawerBody({
                         label="Vendor / Payee"
                         type="text"
                         value={tx.vendorName}
-                        onChange={(value) =>
-                          onUpdateTx(tx.id, (prev) => ({
-                            ...prev,
-                            vendorName: value,
-                            userEdited: true,
-                          }))
-                        }
+                        maxLength={200}
+                        onChange={(value) => onEdit(tx.id, { vendorName: value }, "after-typing")}
                         classNames={{
                           root: "gap-1",
                           label: "px-0 text-[11px] font-medium text-muted-foreground",
@@ -503,13 +418,8 @@ function InspectorDrawerBody({
                     label="Memo / Description"
                     type="text"
                     value={tx.memo}
-                    onChange={(value) =>
-                      onUpdateTx(tx.id, (prev) => ({
-                        ...prev,
-                        memo: value,
-                        userEdited: true,
-                      }))
-                    }
+                    maxLength={500}
+                    onChange={(value) => onEdit(tx.id, { memo: value }, "after-typing")}
                     classNames={{
                       root: "gap-1",
                       label: "px-0 text-[11px] font-medium text-muted-foreground",
@@ -521,12 +431,7 @@ function InspectorDrawerBody({
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                     <Checkbox
                       checked={Boolean(tx.rememberRule)}
-                      onCheckedChange={(checked) =>
-                        onUpdateTx(tx.id, (prev) => ({
-                          ...prev,
-                          rememberRule: checked,
-                        }))
-                      }
+                      onCheckedChange={(checked) => onEdit(tx.id, { rememberRule: checked })}
                       label={`Remember for future ${tx.cleanMerchant} charges`}
                       className="gap-2 text-[11px] text-muted-foreground"
                     />
@@ -564,20 +469,13 @@ function InspectorDrawerBody({
                     </span>
                   </div>
 
-                  {(tx.matchCandidates ?? []).map((cand) => {
+                  {tx.matchCandidates.map((cand) => {
                     const picked = tx.selectedMatchId === cand.id;
                     return (
                       <button
                         key={cand.id}
                         type="button"
-                        onClick={() =>
-                          onUpdateTx(tx.id, (prev) => ({
-                            ...prev,
-                            selectedMatchId: cand.id,
-                            userEdited: true,
-                            readiness: "ready",
-                          }))
-                        }
+                        onClick={() => onEdit(tx.id, { selectedMatchId: cand.id })}
                         className={cn(
                           "flex w-full flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors duration-150",
                           picked
@@ -644,7 +542,7 @@ function InspectorDrawerBody({
                     </div>
                   )}
 
-                  {!tx.reportAttached ? (
+                  {needsReport ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50/70 p-4 dark:border-rose-900 dark:bg-rose-950/20">
                       <div>
                         <p className="text-xs font-semibold text-rose-900 dark:text-rose-200">
@@ -671,14 +569,16 @@ function InspectorDrawerBody({
                           Split Breakdown ({tx.reportFileName ?? "Manual"})
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onProvidePayrollReport(tx.id)}
-                            className="h-7 rounded-lg px-2 text-[11px]"
-                          >
-                            Replace CSV
-                          </Button>
+                          {tx.savedTask && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onProvidePayrollReport(tx.id)}
+                              className="h-7 rounded-lg px-2 text-[11px]"
+                            >
+                              Replace CSV
+                            </Button>
+                          )}
                           <Button
                             variant="secondary"
                             size="sm"
@@ -706,9 +606,10 @@ function InspectorDrawerBody({
                               onOpenChange={(isOpen) =>
                                 setOpenSplitSelectId(isOpen ? line.id : null)
                               }
-                              onValueChange={(nextCategory) =>
-                                handleSplitLineChange(line.id, { category: nextCategory })
-                              }
+                              onValueChange={(value) => {
+                                const category = CATEGORIES.find((c) => c === value);
+                                if (category) handleSplitLineChange(line.id, { category });
+                              }}
                               className="col-span-5"
                             >
                               <SelectTrigger className="h-7 rounded-md bg-card/50 px-2 text-[11px]">
@@ -716,7 +617,7 @@ function InspectorDrawerBody({
                               </SelectTrigger>
                               <SelectContent>
                                 <div className="max-h-52 overflow-y-auto">
-                                  {CATEGORY_OPTIONS.map((cat) => (
+                                  {CATEGORIES.map((cat) => (
                                     <SelectItem key={cat} value={cat} className="text-[11px]">
                                       {cat}
                                     </SelectItem>
@@ -729,22 +630,20 @@ function InspectorDrawerBody({
                               aria-label="Split line memo"
                               value={line.memo}
                               placeholder="Memo"
-                              onChange={(value) => handleSplitLineChange(line.id, { memo: value })}
+                              maxLength={500}
+                              onChange={(value) =>
+                                handleSplitLineChange(line.id, { memo: value }, "after-typing")
+                              }
                               classNames={{
                                 root: "col-span-3",
                                 field: "h-7 rounded-md bg-card/50",
                                 input: "px-1.5 text-[11px]",
                               }}
                             />
-                            <Input
-                              type="number"
-                              step="0.01"
-                              aria-label="Split line amount"
-                              value={String(line.amount)}
-                              onChange={(value) =>
-                                handleSplitLineChange(line.id, {
-                                  amount: parseFloat(value) || 0,
-                                })
+                            <AmountInput
+                              value={line.amount}
+                              onChange={(amount) =>
+                                handleSplitLineChange(line.id, { amount }, "after-typing")
                               }
                               classNames={{
                                 root: "col-span-3",
@@ -801,93 +700,27 @@ function InspectorDrawerBody({
                 </div>
               )}
 
-              {/* CLIENT QUESTION THREAD */}
-              {showClientSection ? (
-                <div className="space-y-2.5 rounded-xl border border-border bg-card/50 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <MessageSquare className="size-3.5 text-sky-600" />
-                      Client Follow-Up ({clientContactName})
-                    </span>
-                    {tx.readiness === "waiting_on_client" && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => onSimulateClientReply(tx.id)}
-                        className="h-7 rounded-lg px-2.5 text-[11px]"
-                      >
-                        Simulate Client Reply
-                      </Button>
-                    )}
-                  </div>
-
-                  {(tx.clientMessages?.length ?? 0) > 0 && (
-                    <div className="space-y-1.5">
-                      {(tx.clientMessages ?? []).map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={cn(
-                            "rounded-lg border p-2 text-xs",
-                            msg.sender === "accountant"
-                              ? "border-border bg-background text-foreground"
-                              : "border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100",
-                          )}
-                        >
-                          <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
-                            <span>{msg.senderName}</span>
-                            <span>{msg.timestamp}</span>
-                          </div>
-                          <p className="mt-0.5">{msg.text}</p>
-                        </div>
-                      ))}
-                    </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-3.5 py-2.5">
+                <span className="text-xs text-muted-foreground">
+                  {tx.readiness === "waiting_on_client" && tx.askedAt ? (
+                    <>
+                      Asked {contact.greeting} <RelativeTime value={tx.askedAt} />. You can keep
+                      working meanwhile.
+                    </>
+                  ) : (
+                    `Need clarification from ${contact.greeting}?`
                   )}
-
-                  {tx.readiness !== "waiting_on_client" && (
-                    <div className="flex gap-2">
-                      <Input
-                        type="text"
-                        aria-label="Client question message"
-                        value={questionDraft}
-                        onChange={setQuestionDraft}
-                        placeholder="Ask the client what this charge was for..."
-                        classNames={{
-                          root: "flex-1",
-                          field: "h-8 rounded-lg bg-background",
-                          input: "px-2.5 text-xs",
-                        }}
-                      />
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          if (questionDraft.trim()) {
-                            onSendClientQuestion(tx.id, questionDraft.trim());
-                          }
-                        }}
-                        className="h-8 rounded-lg px-3"
-                      >
-                        <Send className="size-3" />
-                        Ask &amp; Park
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center justify-between rounded-xl border border-dashed border-border px-3.5 py-2.5">
-                  <span className="text-xs text-muted-foreground">
-                    Need clarification from {clientContactName.split(" ")[0]}?
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setComposerOpen(true)}
-                    className="h-7 rounded-lg px-2.5 text-[11px]"
-                  >
-                    <MessageSquare className="size-3" />
-                    Ask Client
-                  </Button>
-                </div>
-              )}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onAskClient(tx.id)}
+                  className="h-7 shrink-0 rounded-lg px-2.5 text-[11px]"
+                >
+                  <MessageSquare className="size-3" />
+                  {tx.clientMessages.length > 0 ? "Open Chat" : "Ask Client"}
+                </Button>
+              </div>
             </>
           )}
       </div>
@@ -903,10 +736,10 @@ function InspectorDrawerBody({
                 <p className="font-semibold text-foreground">
                   Before You Approve — What Will Happen in QuickBooks:
                 </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                <p className="mt-0.5 min-h-[2lh] text-[11px] leading-relaxed text-muted-foreground">
                   {tx.proposedAction === "match"
                     ? `Links this bank row to ${
-                        tx.matchCandidates?.find((c) => c.id === tx.selectedMatchId)?.qboRef ??
+                        tx.matchCandidates.find((c) => c.id === tx.selectedMatchId)?.qboRef ??
                         "selected QBO entry"
                       } (no duplicate created) & moves row to Categorized.`
                     : tx.proposedAction === "split"
@@ -933,5 +766,36 @@ function InspectorDrawerBody({
           </div>
         )}
     </div>
+  );
+}
+
+/** Keeps what was typed, such as "12." or nothing, while reporting a valid amount. */
+function AmountInput({
+  value,
+  onChange,
+  classNames,
+}: {
+  value: number;
+  onChange: (amount: number) => void;
+  classNames: React.ComponentProps<typeof Input>["classNames"];
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const parse = (text: string) => Math.max(0, Math.round((parseFloat(text) || 0) * 100) / 100);
+  // Show the real amount again once something else, such as "Fix Last Line", changes it.
+  const shown = typed !== null && parse(typed) === value ? typed : String(value);
+
+  return (
+    <Input
+      type="number"
+      step="0.01"
+      min="0"
+      aria-label="Split line amount"
+      value={shown}
+      onChange={(text) => {
+        setTyped(text);
+        onChange(parse(text));
+      }}
+      classNames={classNames}
+    />
   );
 }

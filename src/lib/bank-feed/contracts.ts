@@ -6,6 +6,7 @@ import {
   ERROR_CODES,
   LOG_ACTORS,
   QBO_CHECK_STATUSES,
+  QBO_ENTRY_FIELDS,
   READINESS,
   SYNC_STATUSES,
 } from "./constants";
@@ -38,11 +39,14 @@ export const clientSummarySchema = z
     stats: z.object({
       pulledCount: count,
       qboForReviewCount: count,
+      accountCount: count,
       incompleteAccountCount: count,
       matchChoiceCount: count,
       qboFaultCount: count,
-      needsInputCount: count,
+      needsInputCount: count.describe("Waiting on the client, or still to be asked"),
+      waitingCount: count.describe("The part of needsInputCount already asked"),
       unreadReplyCount: count,
+      correctionDraftCount: count.describe("Corrections waiting for approval"),
     }),
     nextReplyTransactionId: z.string().nullable(),
   })
@@ -105,6 +109,41 @@ export const savedTaskSchema = z
   })
   .meta({ id: "SavedTask" });
 
+export const qboChangeSchema = z
+  .object({
+    field: z.enum(QBO_ENTRY_FIELDS),
+    posted: z.string().describe("What Aqqrue posted"),
+    current: z.string().describe("What QuickBooks has now"),
+  })
+  .meta({ id: "QboChange" });
+
+export const undoBlockSchema = z
+  .discriminatedUnion("reason", [
+    z.object({ reason: z.literal("reconciled"), statementEndDate: z.iso.date() }),
+    z.object({ reason: z.literal("period_closed"), closedThrough: z.iso.date() }),
+    z.object({ reason: z.literal("corrected"), entryId: z.string() }),
+    z.object({
+      reason: z.literal("edited_in_qbo"),
+      syncToken: z.string().describe("The QuickBooks version these changes were read from"),
+      editedBy: z.string(),
+      editedAt: timestamp,
+      changes: z.array(qboChangeSchema),
+    }),
+  ])
+  .meta({ id: "UndoBlock" });
+
+export const correctionSchema = z
+  .object({
+    status: z.enum(["draft", "posted"]),
+    date: z.iso.date().describe("Always in an open period"),
+    fromCategory: categorySchema,
+    toCategory: categorySchema,
+    memo: z.string(),
+    amount: money.min(0),
+    qboEntryId: z.string().nullable(),
+  })
+  .meta({ id: "Correction" });
+
 export const transactionSchema = z
   .object({
     id: z.string(),
@@ -137,6 +176,12 @@ export const transactionSchema = z
     qboBankRowCleared: z.boolean(),
     qboCheckStatus: z.enum(QBO_CHECK_STATUSES).nullable(),
     qboSyncNote: z.string().nullable(),
+    undoBlock: undoBlockSchema
+      .nullable()
+      .describe("Why the last undo stopped. Null until one is tried and stopped"),
+    correction: correctionSchema
+      .nullable()
+      .describe("A journal entry that moves the amount to another category in an open period"),
   })
   .meta({ id: "Transaction" });
 
@@ -193,6 +238,23 @@ export const askQuestionRequestSchema = z
   .strictObject({ text: z.string().trim().min(1).max(1000) })
   .meta({ id: "AskQuestionRequest" });
 
+export const undoRequestSchema = z
+  .strictObject({
+    overwriteSyncToken: z
+      .string()
+      .optional()
+      .describe("Undo despite edits made in QuickBooks, but only this version of them"),
+  })
+  .meta({ id: "UndoRequest" });
+
+export const acceptQboVersionRequestSchema = z
+  .strictObject({ syncToken: z.string() })
+  .meta({ id: "AcceptQboVersionRequest" });
+
+export const correctionRequestSchema = z
+  .strictObject({ toCategory: categorySchema, memo: z.string().max(500) })
+  .meta({ id: "CorrectionRequest" });
+
 // ---- Response data ----
 
 export const pullResultSchema = z
@@ -227,12 +289,41 @@ export const incomingMessagesSchema = z
   .object({
     cursor: z.string().describe("Send as `after` on the next poll"),
     messages: z.array(incomingMessageSchema).describe("Oldest first"),
+    typingTransactionIds: z.array(z.string()).describe("Rows whose client is typing a reply now"),
   })
   .meta({ id: "IncomingMessages" });
 
+export const conversationSchema = z
+  .object({
+    transactionId: z.string(),
+    clientId: z.string(),
+    clientName: z.string(),
+    contactName: z.string(),
+    merchant: z.string(),
+    amount: money,
+    date: z.iso.date(),
+    readiness: readinessSchema,
+    proposedAction: actionTypeSchema,
+    proposedCategory: categorySchema,
+    messages: z.array(clientMessageSchema).describe("Oldest first; empty until someone writes"),
+    unreadCount: count.describe("Client messages the accountant hasn't opened"),
+  })
+  .meta({ id: "Conversation" });
+
 export const undoResultSchema = z
-  .object({ transaction: transactionSchema, effect: z.enum(["entry_voided", "match_removed"]) })
+  .object({
+    outcome: z.enum(["undone", "blocked", "edited_in_qbo"]),
+    effect: z.enum(["entry_voided", "match_removed"]).nullable().describe("Null unless undone"),
+    transaction: transactionSchema.describe("`undoBlock` holds the reason when it wasn't undone"),
+  })
   .meta({ id: "UndoResult" });
+
+export const acceptQboVersionResultSchema = z
+  .object({
+    accepted: z.boolean().describe("False if QuickBooks changed again; `undoBlock` is refreshed"),
+    transaction: transactionSchema,
+  })
+  .meta({ id: "AcceptQboVersionResult" });
 
 export const resetResultSchema = z
   .object({
@@ -287,5 +378,8 @@ export type Account = z.output<typeof accountSchema>;
 export type Transaction = z.output<typeof transactionSchema>;
 export type ClientMessage = z.output<typeof clientMessageSchema>;
 export type IncomingMessage = z.output<typeof incomingMessageSchema>;
+export type Conversation = z.output<typeof conversationSchema>;
 export type SyncLog = z.output<typeof syncLogSchema>;
+export type UndoBlock = z.output<typeof undoBlockSchema>;
+export type QboChange = z.output<typeof qboChangeSchema>;
 export type UpdateTransactionRequest = z.output<typeof updateTransactionRequestSchema>;

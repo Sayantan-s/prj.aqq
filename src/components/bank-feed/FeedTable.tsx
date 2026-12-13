@@ -9,26 +9,40 @@ import { Input } from "@/components/motion/input";
 import { RefreshButton } from "@/components/motion/refresh-button";
 import { Table, type TableColumn } from "@/components/motion/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
-import type { BankAccount, BankTransaction } from "@/lib/types";
+import type { Account } from "@/lib/api";
+import { MAX_SEARCH_LENGTH, type TableTab } from "@/lib/bank-feed/place";
 import { cn } from "@/lib/utils";
 import { formatSignedMoney } from "./format";
+import { CountSlot, SkeletonBlock, SkeletonText } from "./Skeleton";
+import type { FeedRow } from "./types";
+import { undoStatus } from "./UndoPanel";
+import { useRememberedScroll } from "./use-remembered-scroll";
 
 interface FeedTableProps {
-  accounts: BankAccount[];
+  /** The rows are on their way. The search and filter stay as they were. */
+  loading: boolean;
+  tab: TableTab;
+  onTabChange: (tab: TableTab) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+  accounts: Account[];
   selectedAccountId: string | "all";
-  transactions: BankTransaction[];
+  transactions: FeedRow[];
   selectedTxId: string | null;
   batchSyncState: ButtonState;
   onOpenTxDrawer: (txId: string) => void;
   onRetryAccountPull: (accountId: string) => Promise<void>;
-  onToggleBulk: (txId: string) => void;
-  onToggleSelectAllReady: (checked: boolean) => void;
+  onToggleBulk: (txId: string, checked: boolean) => void;
+  onToggleSelectAllReady: (txIds: string[], checked: boolean) => void;
   onApproveBatch: (txIds: string[]) => void;
 }
 
-type TableFilter = "all" | "review" | "ready" | "synced";
-
 export function FeedTable({
+  loading,
+  tab: filter,
+  onTabChange,
+  query,
+  onQueryChange,
   accounts,
   selectedAccountId,
   transactions,
@@ -40,10 +54,10 @@ export function FeedTable({
   onToggleSelectAllReady,
   onApproveBatch,
 }: FeedTableProps) {
-  const [filter, setFilter] = useState<TableFilter>("all");
-  const [query, setQuery] = useState("");
   const [tableHeight, setTableHeight] = useState(440);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useRememberedScroll("table", scrollRef);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -121,10 +135,11 @@ export function FeedTable({
     [accounts],
   );
 
-  const columns = useMemo<TableColumn<BankTransaction>[]>(
+  const columns = useMemo<TableColumn<FeedRow>[]>(
     () => [
       {
         key: "select",
+        skeleton: <SkeletonBlock className="mx-auto size-5 rounded-md" />,
         width: "56px",
         align: "center",
         header: (
@@ -133,7 +148,12 @@ export function FeedTable({
               checked={allReadySelected}
               indeterminate={someReadySelected}
               disabled={readyInView.length === 0}
-              onCheckedChange={onToggleSelectAllReady}
+              onCheckedChange={(checked) =>
+                onToggleSelectAllReady(
+                  readyInView.map((t) => t.id),
+                  checked,
+                )
+              }
               aria-label="Select all ready rows"
             />
           </div>
@@ -145,7 +165,7 @@ export function FeedTable({
               <Checkbox
                 checked={tx.selectedForBulk && canCheck}
                 disabled={!canCheck}
-                onCheckedChange={() => onToggleBulk(tx.id)}
+                onCheckedChange={(checked) => onToggleBulk(tx.id, checked)}
                 aria-label={`Select ${tx.cleanMerchant}`}
               />
             </div>
@@ -154,6 +174,7 @@ export function FeedTable({
       },
       {
         key: "date",
+        skeleton: <SkeletonText className="w-[68px] text-[11px]" />,
         header: "Date",
         width: "116px",
         sortable: true,
@@ -164,6 +185,12 @@ export function FeedTable({
       },
       {
         key: "merchant",
+        skeleton: (
+          <div className="leading-tight">
+            <SkeletonText className="w-32 text-xs" />
+            <SkeletonText className="mt-0.5 w-52 max-w-full text-[10px]" />
+          </div>
+        ),
         header: "Merchant / Bank Feed",
         width: "330px",
         sortable: true,
@@ -200,6 +227,7 @@ export function FeedTable({
       },
       {
         key: "account",
+        skeleton: <SkeletonText className="w-24 text-[11px]" />,
         header: "Account",
         width: "160px",
         sortable: true,
@@ -210,6 +238,7 @@ export function FeedTable({
       },
       {
         key: "amount",
+        skeleton: <SkeletonText className="ml-auto w-14 text-xs" />,
         header: "Amount",
         width: "120px",
         align: "right",
@@ -223,6 +252,12 @@ export function FeedTable({
       },
       {
         key: "proposal",
+        skeleton: (
+          <div className="flex items-center gap-1.5 text-xs">
+            <SkeletonText className="w-28" />
+            <SkeletonBlock className="h-[19px] w-9 rounded-full" />
+          </div>
+        ),
         header: "Proposal & Confidence",
         width: "240px",
         sortable: true,
@@ -233,7 +268,7 @@ export function FeedTable({
               {tx.proposedAction === "match"
                 ? "Match QBO Payment"
                 : tx.proposedAction === "split"
-                  ? `Split (${tx.splitLines?.length ?? 0} lines)`
+                  ? `Split (${tx.splitLines.length} lines)`
                   : tx.proposedCategory}
             </span>
             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
@@ -244,6 +279,7 @@ export function FeedTable({
       },
       {
         key: "readiness",
+        skeleton: <SkeletonBlock className="ml-auto h-6 w-24 rounded-full" />,
         header: "Readiness / QBO",
         width: "184px",
         align: "right",
@@ -267,7 +303,7 @@ export function FeedTable({
       onOpenTxDrawer,
       onToggleBulk,
       onToggleSelectAllReady,
-      readyInView.length,
+      readyInView,
       selectedTxId,
       someReadySelected,
     ],
@@ -288,12 +324,20 @@ export function FeedTable({
     <div className="flex min-h-[380px] flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xs max-md:h-[68vh]">
       {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <Tabs value={filter} onValueChange={(v) => setFilter(v as TableFilter)} variant="pill">
+        <Tabs value={filter} onValueChange={(v) => onTabChange(v as TableTab)} variant="pill">
           <TabsList>
-            <TabsTrigger value="all">All ({transactions.length})</TabsTrigger>
-            <TabsTrigger value="review">Needs Review ({reviewCount})</TabsTrigger>
-            <TabsTrigger value="ready">Ready ({readyCount})</TabsTrigger>
-            <TabsTrigger value="synced">Synced / Faults ({syncedCount})</TabsTrigger>
+            <TabsTrigger value="all">
+              All <CountSlot value={transactions.length} loading={loading} />
+            </TabsTrigger>
+            <TabsTrigger value="review">
+              Needs Review <CountSlot value={reviewCount} loading={loading} />
+            </TabsTrigger>
+            <TabsTrigger value="ready">
+              Ready <CountSlot value={readyCount} loading={loading} />
+            </TabsTrigger>
+            <TabsTrigger value="synced">
+              Synced / Faults <CountSlot value={syncedCount} loading={loading} />
+            </TabsTrigger>
           </TabsList>
         </Tabs>
 
@@ -301,7 +345,8 @@ export function FeedTable({
           <Input
             type="text"
             value={query}
-            onChange={setQuery}
+            onChange={onQueryChange}
+            maxLength={MAX_SEARCH_LENGTH}
             placeholder="Search merchant, bank text..."
             aria-label="Search transactions"
             leftIcon={<Search className="size-3.5" />}
@@ -322,7 +367,7 @@ export function FeedTable({
                 refreshing: `Pulling ${pullGap}...`,
                 updated: `${selectedIncompleteAccount.qboForReviewCount}/${selectedIncompleteAccount.qboForReviewCount} Synced`,
               }}
-              className="h-8 rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
+              className="h-8 min-w-[176px] justify-center rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
             />
           )}
 
@@ -335,7 +380,7 @@ export function FeedTable({
             successText="Synced"
             icon={<ArrowRight className="size-3.5" />}
             onClick={() => onApproveBatch(readySelected.map((t) => t.id))}
-            className="h-8 rounded-lg"
+            className="h-8 w-[172px] rounded-lg"
           >
             Approve {readySelected.length} Selected
           </StatefulButton>
@@ -343,9 +388,15 @@ export function FeedTable({
       </div>
 
       {/* Virtualized beUI Table with built-in sticky header */}
-      <div ref={viewportRef} className="min-h-0 flex-1">
+      <div
+        ref={viewportRef}
+        aria-busy={loading}
+        className={cn("min-h-0 flex-1", loading && "shimmer")}
+      >
         <Table
+          scrollRef={scrollRef}
           data={filteredTxs}
+          loading={loading}
           columns={columns}
           getRowId={(tx) => tx.id}
           rowHeight={56}
@@ -371,17 +422,19 @@ export function FeedTable({
 
       {/* Pinned Status Bar */}
       <div className="flex shrink-0 items-center justify-between border-t border-border bg-card/40 px-4 py-2 text-[11px] text-muted-foreground">
-        <span>
+        <span className={cn(loading && "invisible")}>
           Showing {filteredTxs.length} of {transactions.length} rows · Click column headers to sort
           or drag edges to resize
         </span>
-        <span className="tabular-nums">{readySelected.length} ready selected for QBO</span>
+        <span className={cn("tabular-nums", loading && "invisible")}>
+          {readySelected.length} ready selected for QBO
+        </span>
       </div>
     </div>
   );
 }
 
-function renderReadinessPill(tx: BankTransaction) {
+function renderReadinessPill(tx: FeedRow) {
   switch (tx.readiness) {
     case "ready":
       return (
@@ -392,7 +445,7 @@ function renderReadinessPill(tx: BankTransaction) {
     case "needs_choice":
       return (
         <AnimatedBadge status="warning" size="sm">
-          Choose Match ({tx.matchCandidates?.length ?? 2})
+          Choose Match ({tx.matchCandidates.length})
         </AnimatedBadge>
       );
     case "missing_document":
@@ -427,16 +480,18 @@ function renderReadinessPill(tx: BankTransaction) {
             : "Partial: Match Pending"}
         </AnimatedBadge>
       );
-    case "cleared_in_qbo":
+    case "cleared_in_qbo": {
+      const status = undoStatus(tx);
       return (
         <AnimatedBadge status="success" size="sm">
-          Cleared in QBO
+          {status ? `Cleared · ${status}` : "Cleared in QBO"}
         </AnimatedBadge>
       );
+    }
     case "undoing_qbo":
       return (
         <AnimatedBadge status="loading" size="sm">
-          Undoing QBO
+          Checking QBO
         </AnimatedBadge>
       );
   }

@@ -16,11 +16,12 @@ import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { NumberTicker } from "@/components/motion/number-ticker";
 import { RefreshButton } from "@/components/motion/refresh-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/motion/tooltip";
-import type { BankAccount } from "@/lib/types";
+import type { Account } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { RelativeTime } from "./relative-time";
 
 interface AccountStripProps {
-  accounts: BankAccount[];
+  accounts: Account[];
   selectedAccountId: string | "all";
   onSelectAccount: (accountId: string | "all") => void;
   onRetryAccountPull: (accountId: string) => Promise<void>;
@@ -37,12 +38,16 @@ export function AccountStrip({
 }: AccountStripProps) {
   const reduceMotion = useReducedMotion();
 
-  // Always sort cards with sync issues first while preserving relative order inside each group
-  const sortedAccounts = useMemo(() => {
-    const rank = (status: BankAccount["syncStatus"]) =>
-      status === "incomplete_pull" ? 0 : status === "syncing" ? 1 : 2;
-    return [...accounts].sort((a, b) => rank(a.syncStatus) - rank(b.syncStatus));
-  }, [accounts]);
+  // Accounts with sync issues come first, as of when the strip opened. A recovered account keeps
+  // its place: moving it would slide another card's Retry button under the pointer.
+  const [issuesFirst] = useState(
+    () => new Set(accounts.filter((a) => a.syncStatus === "incomplete_pull").map((a) => a.id)),
+  );
+  const sortedAccounts = useMemo(
+    () =>
+      accounts.toSorted((a, b) => Number(issuesFirst.has(b.id)) - Number(issuesFirst.has(a.id))),
+    [accounts, issuesFirst],
+  );
 
   const emblaOptions = useMemo(
     () => ({
@@ -73,7 +78,7 @@ export function AccountStrip({
   }));
 
   const accountSignature = useMemo(
-    () => sortedAccounts.map((a) => `${a.id}:${a.syncStatus}`).join("|"),
+    () => sortedAccounts.map((a) => a.id).join("|"),
     [sortedAccounts],
   );
 
@@ -198,44 +203,43 @@ export function AccountStrip({
 
   return (
     <section aria-label="Account strip" className="relative flex flex-col gap-2">
-      {sortedAccounts.length > 3 && (
-        <div className="flex items-center justify-between px-0.5 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <GripHorizontal className="size-3.5 text-muted-foreground/80" />
-            {sortedAccounts.length} accounts · Sorted by sync issues
-          </span>
-          {hasOverflow && (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Scroll accounts left"
-                disabled={!canScrollPrev}
-                onClick={() => emblaApi?.scrollPrev()}
-                className={cn(
-                  "flex size-6 items-center justify-center rounded-md border border-border bg-background text-foreground transition-[transform,background-color,border-color] duration-150 ease-(--ease-out) disabled:opacity-35",
-                  !reduceMotion && "active:scale-[0.95]",
-                  "[@media(hover:hover)_and_(pointer:fine)]:hover:bg-card",
-                )}
-              >
-                <ChevronLeft className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Scroll accounts right"
-                disabled={!canScrollNext}
-                onClick={() => emblaApi?.scrollNext()}
-                className={cn(
-                  "flex size-6 items-center justify-center rounded-md border border-border bg-background text-foreground transition-[transform,background-color,border-color] duration-150 ease-(--ease-out) disabled:opacity-35",
-                  !reduceMotion && "active:scale-[0.95]",
-                  "[@media(hover:hover)_and_(pointer:fine)]:hover:bg-card",
-                )}
-              >
-                <ChevronRight className="size-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <div className="flex h-6 items-center justify-between px-0.5 text-[11px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <GripHorizontal className="size-3.5 text-muted-foreground/80" />
+          {sortedAccounts.length} {sortedAccounts.length === 1 ? "account" : "accounts"} · Sorted by
+          sync issues
+        </span>
+        {hasOverflow && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Scroll accounts left"
+              disabled={!canScrollPrev}
+              onClick={() => emblaApi?.scrollPrev()}
+              className={cn(
+                "flex size-6 items-center justify-center rounded-md border border-border bg-background text-foreground transition-[transform,background-color,border-color] duration-150 ease-(--ease-out) disabled:opacity-35",
+                !reduceMotion && "active:scale-[0.95]",
+                "[@media(hover:hover)_and_(pointer:fine)]:hover:bg-card",
+              )}
+            >
+              <ChevronLeft className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Scroll accounts right"
+              disabled={!canScrollNext}
+              onClick={() => emblaApi?.scrollNext()}
+              className={cn(
+                "flex size-6 items-center justify-center rounded-md border border-border bg-background text-foreground transition-[transform,background-color,border-color] duration-150 ease-(--ease-out) disabled:opacity-35",
+                !reduceMotion && "active:scale-[0.95]",
+                "[@media(hover:hover)_and_(pointer:fine)]:hover:bg-card",
+              )}
+            >
+              <ChevronRight className="size-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
 
       <div className="relative">
         {/* Embla Viewport */}
@@ -273,7 +277,7 @@ export function AccountStrip({
                   {isRendered ? (
                     <div
                       className={cn(
-                        "relative flex h-full min-h-[144px] flex-col justify-between gap-2.5 overflow-hidden rounded-xl border p-3.5 text-left transition-[transform,opacity,filter,border-color,background-color] duration-200 ease-(--ease-out)",
+                        "relative flex h-full min-h-[146px] flex-col justify-between gap-2.5 overflow-hidden rounded-xl border p-3.5 text-left transition-[transform,opacity,filter,border-color,background-color] duration-200 ease-(--ease-out)",
                         !isDragging && !reduceMotion && "active:scale-[0.985]",
                         isInactive &&
                           (isIncomplete
@@ -347,7 +351,9 @@ export function AccountStrip({
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                               <span className="font-mono">{acc.mask}</span>
                               <span>·</span>
-                              <span className="truncate">{acc.lastCheckedAt}</span>
+                              <span className="truncate">
+                                <RelativeTime value={acc.lastCheckedAt} />
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -434,7 +440,7 @@ export function AccountStrip({
                                   refreshing: `Pulling ${Math.max(1, gap)}...`,
                                   updated: `${acc.qboForReviewCount}/${acc.qboForReviewCount} Synced`,
                                 }}
-                                className="h-7 rounded-full bg-amber-600 px-3 text-[11px] font-semibold text-white hover:bg-amber-700"
+                                className="h-7 min-w-[150px] justify-center rounded-full bg-amber-600 px-3 text-[11px] font-semibold text-white hover:bg-amber-700"
                               />
                             </div>
                           </>
@@ -456,7 +462,7 @@ export function AccountStrip({
                       </div>
                     </div>
                   ) : (
-                    <div className="h-full min-h-[144px] rounded-xl border border-border/50 bg-card/30" />
+                    <div className="h-full min-h-[146px] rounded-xl border border-border/50 bg-card/30" />
                   )}
                 </div>
               );

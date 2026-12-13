@@ -105,6 +105,10 @@ export interface BankTransaction {
   qboCheckStatus?: "unconfirmed_timeout" | "match_failed" | "verified";
   qboSyncNote?: string;
   faultTriggerOnApprove?: "partial_match_fail";
+  /** Someone changed the entry inside QuickBooks after it was posted. */
+  editedInQbo?: { by: string; agoLabel: string; proposedCategory?: string; memo?: string };
+  /** End date of the reconciled statement that includes the entry. */
+  reconciledThrough?: string;
 }
 
 export interface ClientProfile {
@@ -113,6 +117,8 @@ export interface ClientProfile {
   contactName: string;
   modeLabel: string;
   description: string;
+  /** Books are closed up to and including this date. */
+  closedThrough?: string;
 }
 
 export interface SyncEventLog {

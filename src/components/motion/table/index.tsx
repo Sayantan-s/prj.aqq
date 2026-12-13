@@ -86,6 +86,7 @@ export function Table<T>({
   onDeleteColumn,
   rowHeight = 48,
   height = 440,
+  scrollRef: scrollRefProp,
   overscan = 10,
   onEndReached,
   loading = false,
@@ -98,7 +99,8 @@ export function Table<T>({
 }: TableProps<T>) {
   const t = useMessages("table", tableMessages, labels);
   const reduce = useReducedMotion();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const ownScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = scrollRefProp ?? ownScrollRef;
   const thRefs: HeaderCellRefs = useRef<Record<string, HTMLTableCellElement | null>>({});
 
   const rows = useMemo(
@@ -195,7 +197,7 @@ export function Table<T>({
       endReachedRef.current = true;
       onEndReached();
     }
-  }, [onEndReached, loading, rowHeight]);
+  }, [onEndReached, loading, rowHeight, scrollRef]);
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
   // Small delay on leave so the pointer can cross the gap from the header cell
   // to the portal handle without the column deactivating.

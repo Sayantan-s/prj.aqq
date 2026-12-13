@@ -21,11 +21,23 @@ export type ClientSummary = {
     stats: {
         pulledCount: number;
         qboForReviewCount: number;
+        accountCount: number;
         incompleteAccountCount: number;
         matchChoiceCount: number;
         qboFaultCount: number;
+        /**
+         * Waiting on the client, or still to be asked
+         */
         needsInputCount: number;
+        /**
+         * The part of needsInputCount already asked
+         */
+        waitingCount: number;
         unreadReplyCount: number;
+        /**
+         * Corrections waiting for approval
+         */
+        correctionDraftCount: number;
     };
     nextReplyTransactionId: string | null;
 };
@@ -80,6 +92,51 @@ export type SavedTask = {
     instructions: Array<string>;
 };
 
+export type QboChange = {
+    field: 'vendor' | 'category' | 'memo' | 'split_lines';
+    /**
+     * What Aqqrue posted
+     */
+    posted: string;
+    /**
+     * What QuickBooks has now
+     */
+    current: string;
+};
+
+export type UndoBlock = {
+    reason: 'reconciled';
+    statementEndDate: string;
+} | {
+    reason: 'period_closed';
+    closedThrough: string;
+} | {
+    reason: 'corrected';
+    entryId: string;
+} | {
+    reason: 'edited_in_qbo';
+    /**
+     * The QuickBooks version these changes were read from
+     */
+    syncToken: string;
+    editedBy: string;
+    editedAt: string;
+    changes: Array<QboChange>;
+};
+
+export type Correction = {
+    status: 'draft' | 'posted';
+    /**
+     * Always in an open period
+     */
+    date: string;
+    fromCategory: Category;
+    toCategory: Category;
+    memo: string;
+    amount: number;
+    qboEntryId: string | null;
+};
+
 export type Transaction = {
     id: string;
     clientId: string;
@@ -120,6 +177,14 @@ export type Transaction = {
     qboBankRowCleared: boolean;
     qboCheckStatus: 'unconfirmed_timeout' | 'match_failed' | 'verified' | null;
     qboSyncNote: string | null;
+    /**
+     * Why the last undo stopped. Null until one is tried and stopped
+     */
+    undoBlock: UndoBlock | null;
+    /**
+     * A journal entry that moves the amount to another category in an open period
+     */
+    correction: Correction | null;
 };
 
 export type SyncLog = {
@@ -157,6 +222,22 @@ export type AskQuestionRequest = {
     text: string;
 };
 
+export type UndoRequest = {
+    /**
+     * Undo despite edits made in QuickBooks, but only this version of them
+     */
+    overwriteSyncToken?: string;
+};
+
+export type AcceptQboVersionRequest = {
+    syncToken: string;
+};
+
+export type CorrectionRequest = {
+    toCategory: Category;
+    memo: string;
+};
+
 export type PullResult = {
     account: Account;
     recoveredTransactions: Array<Transaction>;
@@ -189,11 +270,51 @@ export type IncomingMessages = {
      * Oldest first
      */
     messages: Array<IncomingMessage>;
+    /**
+     * Rows whose client is typing a reply now
+     */
+    typingTransactionIds: Array<string>;
+};
+
+export type Conversation = {
+    transactionId: string;
+    clientId: string;
+    clientName: string;
+    contactName: string;
+    merchant: string;
+    amount: number;
+    date: string;
+    readiness: Readiness;
+    proposedAction: ActionType;
+    proposedCategory: Category;
+    /**
+     * Oldest first; empty until someone writes
+     */
+    messages: Array<ClientMessage>;
+    /**
+     * Client messages the accountant hasn't opened
+     */
+    unreadCount: number;
 };
 
 export type UndoResult = {
+    outcome: 'undone' | 'blocked' | 'edited_in_qbo';
+    /**
+     * Null unless undone
+     */
+    effect: 'entry_voided' | 'match_removed' | null;
+    /**
+     * `undoBlock` holds the reason when it wasn't undone
+     */
     transaction: Transaction;
-    effect: 'entry_voided' | 'match_removed';
+};
+
+export type AcceptQboVersionResult = {
+    /**
+     * False if QuickBooks changed again; `undoBlock` is refreshed
+     */
+    accepted: boolean;
+    transaction: Transaction;
 };
 
 export type ResetResult = {
@@ -262,6 +383,20 @@ export type ListIncomingMessagesEnvelope = {
     requestId: string;
 };
 
+export type ListConversationsEnvelope = {
+    success: true;
+    data: Array<Conversation>;
+    error: null;
+    requestId: string;
+};
+
+export type MarkConversationReadEnvelope = {
+    success: true;
+    data: Conversation;
+    error: null;
+    requestId: string;
+};
+
 export type GetTransactionEnvelope = {
     success: true;
     data: Transaction;
@@ -307,6 +442,34 @@ export type RecheckTransactionEnvelope = {
 export type UndoTransactionEnvelope = {
     success: true;
     data: UndoResult;
+    error: null;
+    requestId: string;
+};
+
+export type AcceptQboVersionEnvelope = {
+    success: true;
+    data: AcceptQboVersionResult;
+    error: null;
+    requestId: string;
+};
+
+export type SaveCorrectionEnvelope = {
+    success: true;
+    data: Transaction;
+    error: null;
+    requestId: string;
+};
+
+export type DiscardCorrectionEnvelope = {
+    success: true;
+    data: Transaction;
+    error: null;
+    requestId: string;
+};
+
+export type ApproveCorrectionEnvelope = {
+    success: true;
+    data: Transaction;
     error: null;
     requestId: string;
 };
@@ -496,6 +659,62 @@ export type ListIncomingMessagesResponses = {
 };
 
 export type ListIncomingMessagesResponse = ListIncomingMessagesResponses[keyof ListIncomingMessagesResponses];
+
+export type ListConversationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/conversations';
+};
+
+export type ListConversationsErrors = {
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type ListConversationsError = ListConversationsErrors[keyof ListConversationsErrors];
+
+export type ListConversationsResponses = {
+    /**
+     * Success
+     */
+    200: ListConversationsEnvelope;
+};
+
+export type ListConversationsResponse = ListConversationsResponses[keyof ListConversationsResponses];
+
+export type MarkConversationReadData = {
+    body?: never;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/transactions/{transactionId}/messages/read';
+};
+
+export type MarkConversationReadErrors = {
+    /**
+     * Failure
+     */
+    404: ApiFailure;
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type MarkConversationReadError = MarkConversationReadErrors[keyof MarkConversationReadErrors];
+
+export type MarkConversationReadResponses = {
+    /**
+     * Success
+     */
+    200: MarkConversationReadEnvelope;
+};
+
+export type MarkConversationReadResponse = MarkConversationReadResponses[keyof MarkConversationReadResponses];
 
 export type GetTransactionData = {
     body?: never;
@@ -717,7 +936,7 @@ export type RecheckTransactionResponses = {
 export type RecheckTransactionResponse = RecheckTransactionResponses[keyof RecheckTransactionResponses];
 
 export type UndoTransactionData = {
-    body?: never;
+    body: UndoRequest;
     path: {
         transactionId: string;
     };
@@ -726,6 +945,10 @@ export type UndoTransactionData = {
 };
 
 export type UndoTransactionErrors = {
+    /**
+     * Failure
+     */
+    400: ApiFailure;
     /**
      * Failure
      */
@@ -750,6 +973,154 @@ export type UndoTransactionResponses = {
 };
 
 export type UndoTransactionResponse = UndoTransactionResponses[keyof UndoTransactionResponses];
+
+export type AcceptQboVersionData = {
+    body: AcceptQboVersionRequest;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/transactions/{transactionId}/accept-qbo-version';
+};
+
+export type AcceptQboVersionErrors = {
+    /**
+     * Failure
+     */
+    400: ApiFailure;
+    /**
+     * Failure
+     */
+    404: ApiFailure;
+    /**
+     * Failure
+     */
+    409: ApiFailure;
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type AcceptQboVersionError = AcceptQboVersionErrors[keyof AcceptQboVersionErrors];
+
+export type AcceptQboVersionResponses = {
+    /**
+     * Success
+     */
+    200: AcceptQboVersionEnvelope;
+};
+
+export type AcceptQboVersionResponse = AcceptQboVersionResponses[keyof AcceptQboVersionResponses];
+
+export type DiscardCorrectionData = {
+    body?: never;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/transactions/{transactionId}/correction';
+};
+
+export type DiscardCorrectionErrors = {
+    /**
+     * Failure
+     */
+    404: ApiFailure;
+    /**
+     * Failure
+     */
+    409: ApiFailure;
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type DiscardCorrectionError = DiscardCorrectionErrors[keyof DiscardCorrectionErrors];
+
+export type DiscardCorrectionResponses = {
+    /**
+     * Success
+     */
+    200: DiscardCorrectionEnvelope;
+};
+
+export type DiscardCorrectionResponse = DiscardCorrectionResponses[keyof DiscardCorrectionResponses];
+
+export type SaveCorrectionData = {
+    body: CorrectionRequest;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/transactions/{transactionId}/correction';
+};
+
+export type SaveCorrectionErrors = {
+    /**
+     * Failure
+     */
+    400: ApiFailure;
+    /**
+     * Failure
+     */
+    404: ApiFailure;
+    /**
+     * Failure
+     */
+    409: ApiFailure;
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type SaveCorrectionError = SaveCorrectionErrors[keyof SaveCorrectionErrors];
+
+export type SaveCorrectionResponses = {
+    /**
+     * Success
+     */
+    200: SaveCorrectionEnvelope;
+};
+
+export type SaveCorrectionResponse = SaveCorrectionResponses[keyof SaveCorrectionResponses];
+
+export type ApproveCorrectionData = {
+    body?: never;
+    path: {
+        transactionId: string;
+    };
+    query?: never;
+    url: '/api/transactions/{transactionId}/correction/approve';
+};
+
+export type ApproveCorrectionErrors = {
+    /**
+     * Failure
+     */
+    404: ApiFailure;
+    /**
+     * Failure
+     */
+    409: ApiFailure;
+    /**
+     * Failure
+     */
+    500: ApiFailure;
+};
+
+export type ApproveCorrectionError = ApproveCorrectionErrors[keyof ApproveCorrectionErrors];
+
+export type ApproveCorrectionResponses = {
+    /**
+     * Success
+     */
+    200: ApproveCorrectionEnvelope;
+};
+
+export type ApproveCorrectionResponse = ApproveCorrectionResponses[keyof ApproveCorrectionResponses];
 
 export type AskClientData = {
     body: AskQuestionRequest;

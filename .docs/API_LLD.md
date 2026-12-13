@@ -1,17 +1,17 @@
 # Bank Feed API: Low-Level Design
 
-**Status:** API and generated client built; the UI still reads `mock-data.ts` ([section 9](#9-moving-the-ui-over)) · **Date:** 2026-12-13 · **Replaces:** `src/lib/mock-data.ts` as the app's data source
+**Status:** built, and the UI runs on it ([section 9](#9-how-the-ui-uses-it)) · **Date:** 2026-12-13 · **Replaces:** `src/lib/mock-data.ts` as the app's data source
 
 ## 1. Summary
 
-The bank feed demo keeps all its data in `src/lib/mock-data.ts` and all its behaviour in `BankFeedWorkspace.tsx`. This design moves both behind Next.js Route Handlers:
+The bank feed demo used to keep all its data in `src/lib/mock-data.ts` and all its behaviour in `BankFeedWorkspace.tsx`. This design moved both behind Next.js Route Handlers:
 
 - **State that changes** (accounts, transactions, sync logs) lives in one JSON file on the server.
 - **Data that never changes** (categories, client profiles, seed rows, scripted replies) stays as TypeScript literals.
 - **The client** reads through `GET` endpoints and changes state only through endpoints named after what the accountant is doing: pull, approve, finish match, undo.
 - **`POST /api/demo/reset`** restores the original state.
 
-Moving only the reads would not be enough. Every change is simulated in the browser today, so the JSON would never change and there would be nothing to reset.
+Moving only the reads would not be enough. Every change was simulated in the browser, so the JSON would never have changed and there would have been nothing to reset.
 
 ### Goals
 
@@ -26,7 +26,7 @@ Moving only the reads would not be enough. Every change is simulated in the brow
 - Authentication, or separate state per visitor. Everyone using a server shares its state.
 - Serverless hosting such as Vercel. See [section 10](#10-limits).
 
-## 2. Current data
+## 2. Where the data came from
 
 | Export in `mock-data.ts` | Contents | Changes at runtime? | New home |
 | :--- | :--- | :--- | :--- |
@@ -65,6 +65,7 @@ Browser ──fetch──▶ src/app/api/**/route.ts      parse, validate, map e
 | `src/lib/bank-feed/operations.ts` | Every endpoint: method, path, inputs, output and failure statuses |
 | `src/lib/api/` | Generated client and TanStack Query options ([section 6](#type-safety-and-codegen)) |
 | `src/server/bank-feed/seed-data.ts` | Account blueprints, scenario rows, routine templates, missing rows (moved from `mock-data.ts`) |
+| `src/server/bank-feed/seed-types.ts` | Types of the raw seed; the UI's types come from the generated client |
 | `src/server/bank-feed/seed.ts` | `buildSeed(now)`: converts the raw seed to the stored shape |
 | `src/server/bank-feed/scripts.ts` | Scripted client replies, payroll ratios, simulated latencies |
 | `src/server/bank-feed/store.ts` | The only code that touches the JSON file |
@@ -124,18 +125,18 @@ Server-only literals:
 | Payroll split | Wages 70.34%, taxes 21.38%, benefits take the remainder so the lines always add up |
 | Payroll file name | Chosen by provider: Rippling, ADP, otherwise Gusto |
 | Client replies | Keyed by transaction id, with one default reply |
-| Latency (ms) | pull 950, approve 850, undo 850, finish match 650, re-check 650 |
+| Latency (ms) | `LATENCY_MS` in `scripts.ts` |
 
 ## 5. Stored state
 
 ```ts
 interface DemoState {
-  schemaVersion: 2;
+  schemaVersion: 4;
   seedId: string; // new UUID on every seed or reset
   seededAt: string; // ISO 8601
   nextQboEntryNumber: number; // starts at 10001, above every seeded entry number
   accounts: StoredAccount[]; // Account plus clientId
-  transactions: StoredTransaction[]; // Transaction plus faultTriggerOnApprove and pendingReply
+  transactions: StoredTransaction[]; // Transaction plus faultTriggerOnApprove, pendingReply, unreadReplies, qboEntry and postedSyncToken
   logs: SyncLog[]; // newest first
   inbox: IncomingMessage[]; // every client reply since the seed, oldest first
 }
@@ -224,11 +225,14 @@ interface ClientSummary {
   stats: {
     pulledCount: number;
     qboForReviewCount: number;
+    accountCount: number; // sizes the loading state
     incompleteAccountCount: number;
     matchChoiceCount: number; // needs_choice
     qboFaultCount: number; // partial_qbo_match_pending
     needsInputCount: number; // waiting_on_client, or missing_document that isn't a split
+    waitingCount: number; // the waiting_on_client part of needsInputCount
     unreadReplyCount: number; // client_replied
+    correctionDraftCount: number; // corrections waiting for approval
   };
   nextReplyTransactionId: string | null; // target for the "Client Replies" button
 }
@@ -332,6 +336,12 @@ Differences from today's `BankTransaction`:
 | 14 | `POST /api/demo/transactions/{transactionId}/client-reply` | Simulate the client replying |
 | 15 | `POST /api/demo/reset` | Restore the original state |
 | 16 | `GET /api/messages/incoming` | Poll for new client replies, across all clients |
+| 17 | `GET /api/conversations` | Every client conversation, latest message first |
+| 18 | `POST /api/transactions/{transactionId}/messages/read` | Mark a conversation as read |
+| 19 | `POST /api/transactions/{transactionId}/accept-qbo-version` | Keep edits made in QuickBooks |
+| 20 | `PUT /api/transactions/{transactionId}/correction` | Draft a correction; posts nothing |
+| 21 | `DELETE /api/transactions/{transactionId}/correction` | Discard the draft |
+| 22 | `POST /api/transactions/{transactionId}/correction/approve` | Post the correction |
 
 Endpoints under `/api/demo` stand in for outside events and have no production equivalent.
 
@@ -478,16 +488,49 @@ Neither touches `nextQboEntryNumber` or changes `qboEntryId`, so **neither can c
 
 #### 11. Undo
 
-No body. Requires `cleared_in_qbo`.
+Requires `cleared_in_qbo`. Undo re-reads the QuickBooks entry first, because people can change it without Aqqrue knowing.
 
 ```ts
-interface UndoResponse {
-  transaction: Transaction;
-  effect: "entry_voided" | "match_removed";
+interface UndoRequest {
+  overwriteSyncToken?: string; // discard the QuickBooks edits in this version
+}
+
+interface UndoResult {
+  outcome: "undone" | "blocked" | "edited_in_qbo";
+  effect: "entry_voided" | "match_removed" | null; // null unless undone
+  transaction: Transaction; // undoBlock says why it stopped
 }
 ```
 
-The response is sent only after the simulated QuickBooks confirmation, so the client must not say "undone" before it arrives. `effect` matters because undoing a match must leave the existing bill payment alone. The row returns to `ready`, its QuickBooks fields are cleared, and the accountant's edits are kept.
+| QuickBooks says | Outcome | `undoBlock.reason` |
+| :--- | :--- | :--- |
+| A correction was already posted | `blocked` | `corrected` |
+| The entry is reconciled | `blocked` | `reconciled` |
+| Its date is in a closed period | `blocked` | `period_closed` |
+| Its `syncToken` changed since Aqqrue posted | `edited_in_qbo` | `edited_in_qbo`, with who, when and each changed field |
+| None of these | `undone` | null |
+
+- **The first matching row wins**, so a lock can never be overridden, even when the entry was also edited.
+- **A stopped undo is a normal answer** (`200`), not an error, and changes only `undoBlock`. It is stored, so it survives a reload.
+- **`overwriteSyncToken` covers only the version the accountant saw.** If QuickBooks changed again, undo stops with the new differences.
+- **Edits to a matched entry don't stop an undo**, since that only unmatches the row.
+- When it is undone, the row returns to `ready`, its QuickBooks fields are cleared and the accountant's edits are kept.
+
+#### 19. Accept the QuickBooks version
+
+Body `{ syncToken }`. Copies the entry's vendor, category, memo and split lines to the row, which stays cleared and can be undone later. If the token is out of date, nothing is copied: `accepted` is false and `undoBlock` is refreshed.
+
+#### 20–22. Corrections
+
+For an expense that can't be undone because it is reconciled or in a closed period. A correction is a separate journal entry dated today, with its own approval. Undo never creates one.
+
+It **moves the amount between categories and leaves the bank account alone**. The money really left the bank, so reversing the whole expense would put the bank balance out.
+
+- `PUT` takes `{ toCategory, memo }` and saves a draft. Nothing is posted.
+- Approving posts it once as `QBO-JE-#…`. The original entry is unchanged, and undo is then blocked because it would count the correction twice.
+- Splits and matched entries are refused with `409`; those are corrected in QuickBooks.
+
+**Simulation.** `qboEntry` is the entry as QuickBooks holds it, and `postedSyncToken` is the version Aqqrue knows. Neither reaches the client. Acme has a row for each case: `tx-zoom-160` (edited), `tx-staples-94` (reconciled) and `tx-adobe-240` (closed through 2026-10-31).
 
 #### 12. Ask the client
 
@@ -558,6 +601,7 @@ interface IncomingMessagesResult {
     merchant: string;
     message: ClientMessage;
   }>; // oldest first
+  typingTransactionIds: string[]; // a reply is about to land
 }
 ```
 
@@ -575,7 +619,13 @@ useIncomingMessages(({ clientName, merchant, message, transactionId }) => {
 });
 ```
 
-It polls every 2 seconds and calls back once per message. Components using it share one poll. It also refreshes the rows, counts and logs. Polling pauses while the tab is hidden and catches up afterwards.
+It polls every 2 seconds and calls back once per message. Components using it share one poll. It also refreshes the rows, counts and logs. Polling pauses while the tab is hidden and catches up afterwards. It returns `typingTransactionIds`, which the messenger shows as a typing indicator.
+
+#### 17–18. Conversations
+
+A conversation is one transaction's thread, identified by the transaction id. The list covers every client and carries `messages`, `unreadCount` and the proposal, so the messenger needs no other request. Rows with no messages are left out. Opening a thread marks it read; unread counts are kept on the server, so they survive a reload.
+
+Unread is not the same as `client_replied`: reading a message doesn't resume or approve the row.
 
 ### Errors
 
@@ -683,6 +733,7 @@ approve.mutate({ path: { clientId }, body: { transactionIds } });
 | `ready`, `client_replied` | Approve, entry created but not matched | `partial_qbo_match_pending` |
 | `partial_qbo_match_pending` | Finish match or re-check | `cleared_in_qbo` |
 | `cleared_in_qbo` | Undo confirmed | `ready` |
+| `cleared_in_qbo` | Undo stopped, QuickBooks version kept, or correction posted | `cleared_in_qbo` |
 
 Editing a `waiting_on_client` or `client_replied` row keeps its state. Approval checks the match and split separately, so an incomplete row still can't be posted.
 
@@ -699,9 +750,9 @@ If a response is lost, the client should **refetch rather than resend**. Rule 3 
 
 ## 8. Behaviour changes
 
-Where this design deliberately differs from the current UI:
+Where this design deliberately differs from the original browser-only prototype:
 
-| Today | New | Why |
+| Before | Now | Why |
 | :--- | :--- | :--- |
 | Undo always logs "ledger entry voided" | Says whether an entry was voided or a match removed | Undoing a match must not void an existing payment |
 | The partial entry is always `#8831`; others are numbered by list position | Numbers come from a counter | List-based numbers can collide |
@@ -709,28 +760,21 @@ Where this design deliberately differs from the current UI:
 | A pull copies the QuickBooks count into the pulled count | Counts the rows actually present | Copying would hide a gap that is still open |
 | A reply can be simulated before a question is sent | Requires `waiting_on_client` | Matches the brief's flow |
 
-## 9. Moving the UI over
+## 9. How the UI uses it
 
-| `BankFeedWorkspace` today | Replacement |
+| File in `src/components/bank-feed/` | Does |
 | :--- | :--- |
-| `INITIAL_ACCOUNTS`, `INITIAL_TRANSACTIONS`, `INITIAL_SYNC_LOGS` | Endpoints 2–4, fetched in parallel when the client changes |
-| `clientStatusMeta`, `unreadRepliesByClient`, `firstUnreadReplyTx` | Endpoint 1 |
-| `handleUpdateTx` | Endpoint 6 |
-| `handleRetryAccountPull` | Endpoint 7 |
-| `syncRowsToQbo` | Endpoint 8 |
-| `handleFinishMatchingQbo`, `handleRecheckQboStatus`, `handleUndoSync` | Endpoints 9–11 |
-| `handleSendClientQuestion`, `handleProvidePayrollReport` | Endpoints 12–13 |
-| `handleSimulateReply` and its buttons | Removed; `useIncomingMessages` (endpoint 16) |
-| `handleResetDemo` | Endpoint 15 |
+| `use-bank-feed.ts` | Reads endpoints 1–4 for the active client, in parallel |
+| `use-row-edits.ts` | Shows edits at once and saves them with endpoint 6 |
+| `BankFeedWorkspace.tsx` | Runs the actions (endpoints 7–13) and the toasts |
 
-Rules for the client:
+`src/components/messenger/` uses endpoints 12, 17 and 18, and `useIncomingMessages` for replies and typing.
 
-- Vendor, memo and split amounts update on every keystroke. Keep a local draft and send the `PATCH` after about 400 ms of no typing, or on blur.
-- Send one `PATCH` at a time per row, and send any pending edit before approving it.
-- Use the generated options and mutations. They handle fetching, errors and refreshing.
-- Show the message from a failed action. For `500` errors, show the `requestId` too, so it can be found in the logs.
-
-Remaining steps: switch the UI over, then delete `mock-data.ts`. Until then it re-exports `seed-data.ts`, so the data exists in only one place, and `seed-data.ts` must not import `fs` or the store because the browser still loads it.
+- Vendor, memo and split amounts change on every keystroke, so `use-row-edits` keeps a local draft and saves it after 400 ms without typing.
+- It sends one `PATCH` at a time per row, and approval waits for any unsaved edit.
+- A failed action shows the API's message. `500` errors also show the `requestId`, so they can be found in the logs.
+- Any finished mutation refetches the rows, counts and logs.
+- Loading skeletons take their counts from endpoint 1, so a client switch reserves the right number of accounts and cards.
 
 ## 10. Limits
 
@@ -760,5 +804,11 @@ Remaining steps: switch the UI over, then delete `mock-data.ts`. Until then it r
 | 13 | Damage the JSON file, then reset | Reads fail with `STATE_UNREADABLE`; reset restores 1,244 rows |
 | 14 | Search all responses for `faultTriggerOnApprove` | Never present |
 | 15 | Check one success and one failure from each endpoint | All four envelope keys present, `success` agrees with the HTTP status, and `requestId` equals the `X-Request-Id` header |
+| 16 | List conversations, then mark one read | Covers several clients, newest first; its unread count becomes 0 |
+| 17 | Undo `tx-staples-94` and `tx-adobe-240` | `blocked`; only `undoBlock` changes |
+| 18 | Undo `tx-zoom-160`, then change it again in QuickBooks and overwrite | Stops with the new differences; a lock can't be forced; the current token works |
+| 19 | Accept the QuickBooks version of `tx-zoom-160`, then undo | Values copied, then `undone` |
+| 20 | Edit a matched bill payment in QuickBooks, then undo the match | `match_removed` |
+| 21 | Approve a correction twice at once | One entry posted; undo is then blocked |
 
 Also run `yarn build` and confirm every `/api` route is listed as dynamic, and that reading `.data/` causes no file-tracing warnings.

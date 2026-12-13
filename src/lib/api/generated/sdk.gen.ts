@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApproveTransactionsData, ApproveTransactionsErrors, ApproveTransactionsResponses, AskClientData, AskClientErrors, AskClientResponses, AttachPayrollReportData, AttachPayrollReportErrors, AttachPayrollReportResponses, FinishMatchData, FinishMatchErrors, FinishMatchResponses, GetTransactionData, GetTransactionErrors, GetTransactionResponses, ListAccountsData, ListAccountsErrors, ListAccountsResponses, ListClientsData, ListClientsErrors, ListClientsResponses, ListIncomingMessagesData, ListIncomingMessagesErrors, ListIncomingMessagesResponses, ListSyncLogsData, ListSyncLogsErrors, ListSyncLogsResponses, ListTransactionsData, ListTransactionsErrors, ListTransactionsResponses, PullAccountData, PullAccountErrors, PullAccountResponses, RecheckTransactionData, RecheckTransactionErrors, RecheckTransactionResponses, ResetDemoData, ResetDemoErrors, ResetDemoResponses, SimulateClientReplyData, SimulateClientReplyErrors, SimulateClientReplyResponses, UndoTransactionData, UndoTransactionErrors, UndoTransactionResponses, UpdateTransactionData, UpdateTransactionErrors, UpdateTransactionResponses } from './types.gen';
+import type { AcceptQboVersionData, AcceptQboVersionErrors, AcceptQboVersionResponses, ApproveCorrectionData, ApproveCorrectionErrors, ApproveCorrectionResponses, ApproveTransactionsData, ApproveTransactionsErrors, ApproveTransactionsResponses, AskClientData, AskClientErrors, AskClientResponses, AttachPayrollReportData, AttachPayrollReportErrors, AttachPayrollReportResponses, DiscardCorrectionData, DiscardCorrectionErrors, DiscardCorrectionResponses, FinishMatchData, FinishMatchErrors, FinishMatchResponses, GetTransactionData, GetTransactionErrors, GetTransactionResponses, ListAccountsData, ListAccountsErrors, ListAccountsResponses, ListClientsData, ListClientsErrors, ListClientsResponses, ListConversationsData, ListConversationsErrors, ListConversationsResponses, ListIncomingMessagesData, ListIncomingMessagesErrors, ListIncomingMessagesResponses, ListSyncLogsData, ListSyncLogsErrors, ListSyncLogsResponses, ListTransactionsData, ListTransactionsErrors, ListTransactionsResponses, MarkConversationReadData, MarkConversationReadErrors, MarkConversationReadResponses, PullAccountData, PullAccountErrors, PullAccountResponses, RecheckTransactionData, RecheckTransactionErrors, RecheckTransactionResponses, ResetDemoData, ResetDemoErrors, ResetDemoResponses, SaveCorrectionData, SaveCorrectionErrors, SaveCorrectionResponses, SimulateClientReplyData, SimulateClientReplyErrors, SimulateClientReplyResponses, UndoTransactionData, UndoTransactionErrors, UndoTransactionResponses, UpdateTransactionData, UpdateTransactionErrors, UpdateTransactionResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -42,6 +42,16 @@ export const listSyncLogs = <ThrowOnError extends boolean = true>(options: Optio
  * Poll for client messages newer than a cursor, across all clients
  */
 export const listIncomingMessages = <ThrowOnError extends boolean = true>(options?: Options<ListIncomingMessagesData, ThrowOnError>): RequestResult<ListIncomingMessagesResponses, ListIncomingMessagesErrors, ThrowOnError> => (options?.client ?? client).get<ListIncomingMessagesResponses, ListIncomingMessagesErrors, ThrowOnError>({ url: '/api/messages/incoming', ...options });
+
+/**
+ * List client conversations across all clients, latest message first
+ */
+export const listConversations = <ThrowOnError extends boolean = true>(options?: Options<ListConversationsData, ThrowOnError>): RequestResult<ListConversationsResponses, ListConversationsErrors, ThrowOnError> => (options?.client ?? client).get<ListConversationsResponses, ListConversationsErrors, ThrowOnError>({ url: '/api/conversations', ...options });
+
+/**
+ * Mark a transaction's client messages as read
+ */
+export const markConversationRead = <ThrowOnError extends boolean = true>(options: Options<MarkConversationReadData, ThrowOnError>): RequestResult<MarkConversationReadResponses, MarkConversationReadErrors, ThrowOnError> => (options.client ?? client).post<MarkConversationReadResponses, MarkConversationReadErrors, ThrowOnError>({ url: '/api/transactions/{transactionId}/messages/read', ...options });
 
 /**
  * Get one transaction
@@ -88,9 +98,50 @@ export const finishMatch = <ThrowOnError extends boolean = true>(options: Option
 export const recheckTransaction = <ThrowOnError extends boolean = true>(options: Options<RecheckTransactionData, ThrowOnError>): RequestResult<RecheckTransactionResponses, RecheckTransactionErrors, ThrowOnError> => (options.client ?? client).post<RecheckTransactionResponses, RecheckTransactionErrors, ThrowOnError>({ url: '/api/transactions/{transactionId}/recheck', ...options });
 
 /**
- * Undo a cleared transaction
+ * Undo a cleared transaction, unless QuickBooks has locked or changed its entry
  */
-export const undoTransaction = <ThrowOnError extends boolean = true>(options: Options<UndoTransactionData, ThrowOnError>): RequestResult<UndoTransactionResponses, UndoTransactionErrors, ThrowOnError> => (options.client ?? client).post<UndoTransactionResponses, UndoTransactionErrors, ThrowOnError>({ url: '/api/transactions/{transactionId}/undo', ...options });
+export const undoTransaction = <ThrowOnError extends boolean = true>(options: Options<UndoTransactionData, ThrowOnError>): RequestResult<UndoTransactionResponses, UndoTransactionErrors, ThrowOnError> => (options.client ?? client).post<UndoTransactionResponses, UndoTransactionErrors, ThrowOnError>({
+    url: '/api/transactions/{transactionId}/undo',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Keep the edits made in QuickBooks and copy them to the transaction
+ */
+export const acceptQboVersion = <ThrowOnError extends boolean = true>(options: Options<AcceptQboVersionData, ThrowOnError>): RequestResult<AcceptQboVersionResponses, AcceptQboVersionErrors, ThrowOnError> => (options.client ?? client).post<AcceptQboVersionResponses, AcceptQboVersionErrors, ThrowOnError>({
+    url: '/api/transactions/{transactionId}/accept-qbo-version',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Discard a drafted correction
+ */
+export const discardCorrection = <ThrowOnError extends boolean = true>(options: Options<DiscardCorrectionData, ThrowOnError>): RequestResult<DiscardCorrectionResponses, DiscardCorrectionErrors, ThrowOnError> => (options.client ?? client).delete<DiscardCorrectionResponses, DiscardCorrectionErrors, ThrowOnError>({ url: '/api/transactions/{transactionId}/correction', ...options });
+
+/**
+ * Draft a correcting entry for a locked transaction; posts nothing
+ */
+export const saveCorrection = <ThrowOnError extends boolean = true>(options: Options<SaveCorrectionData, ThrowOnError>): RequestResult<SaveCorrectionResponses, SaveCorrectionErrors, ThrowOnError> => (options.client ?? client).put<SaveCorrectionResponses, SaveCorrectionErrors, ThrowOnError>({
+    url: '/api/transactions/{transactionId}/correction',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Post a drafted correction to QuickBooks
+ */
+export const approveCorrection = <ThrowOnError extends boolean = true>(options: Options<ApproveCorrectionData, ThrowOnError>): RequestResult<ApproveCorrectionResponses, ApproveCorrectionErrors, ThrowOnError> => (options.client ?? client).post<ApproveCorrectionResponses, ApproveCorrectionErrors, ThrowOnError>({ url: '/api/transactions/{transactionId}/correction/approve', ...options });
 
 /**
  * Message the client about a transaction; they reply a few seconds later
