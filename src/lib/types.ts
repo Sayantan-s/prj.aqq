@@ -1,4 +1,4 @@
-export type AccountId = "checking" | "visa" | "amex";
+export type AccountId = string;
 
 export type SyncHealthStatus = "synced" | "incomplete_pull" | "syncing" | "no_new_rows";
 

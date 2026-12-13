@@ -21,6 +21,13 @@
       "source": "emilkowalski/skills",
       "sourceType": "github"
     },
+    "gestures": {
+      "commit": "8660acef2380863cd8a6f40febd208e4f396d0d2",
+      "computedHash": "f0303491e662d2a3795a8115e986f876ce84c6c324feba20937c5008579730b9",
+      "skillPath": "skills/gestures/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
     "next-best-practices": {
       "commit": "672deb21e70e471e0536d5ad7a67c14b8359e97e",
       "computedHash": "9ea546a01ce0f1e93a6d3895b8f1d81177ec08257457d6a3848060b50b203191",

@@ -1,9 +1,13 @@
 "use client";
 
 import { ArrowRight, Pencil, Search } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
+import { Checkbox } from "@/components/motion/checkbox";
+import { Input } from "@/components/motion/input";
+import { RefreshButton } from "@/components/motion/refresh-button";
+import { Table, type TableColumn } from "@/components/motion/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import type { BankAccount, BankTransaction } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -11,10 +15,12 @@ import { formatSignedMoney } from "./format";
 
 interface FeedTableProps {
   accounts: BankAccount[];
+  selectedAccountId: string | "all";
   transactions: BankTransaction[];
   selectedTxId: string | null;
   batchSyncState: ButtonState;
   onOpenTxDrawer: (txId: string) => void;
+  onRetryAccountPull: (accountId: string) => Promise<void>;
   onToggleBulk: (txId: string) => void;
   onToggleSelectAllReady: (checked: boolean) => void;
   onApproveBatch: (txIds: string[]) => void;
@@ -24,18 +30,33 @@ type TableFilter = "all" | "review" | "ready" | "synced";
 
 export function FeedTable({
   accounts,
+  selectedAccountId,
   transactions,
   selectedTxId,
   batchSyncState,
   onOpenTxDrawer,
+  onRetryAccountPull,
   onToggleBulk,
   onToggleSelectAllReady,
   onApproveBatch,
 }: FeedTableProps) {
   const [filter, setFilter] = useState<TableFilter>("all");
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(0);
-  const [showAll, setShowAll] = useState(false);
+  const [tableHeight, setTableHeight] = useState(440);
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const next = Math.floor(el.clientHeight);
+      if (next > 160) setTableHeight(next);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const reviewCount = transactions.filter(
     (t) =>
@@ -53,52 +74,220 @@ export function FeedTable({
       t.readiness === "undoing_qbo",
   ).length;
 
-  const filteredTxs = transactions.filter((t) => {
-    const matchesTab =
-      filter === "all"
-        ? true
-        : filter === "ready"
-          ? t.readiness === "ready"
-          : filter === "review"
-            ? t.readiness === "needs_choice" ||
-              t.readiness === "missing_document" ||
-              t.readiness === "waiting_on_client" ||
-              t.readiness === "client_replied"
-            : t.readiness === "cleared_in_qbo" ||
-              t.readiness === "partial_qbo_match_pending" ||
-              t.readiness === "syncing_to_qbo" ||
-              t.readiness === "undoing_qbo";
+  const filteredTxs = useMemo(() => {
+    return transactions.filter((t) => {
+      const matchesTab =
+        filter === "all"
+          ? true
+          : filter === "ready"
+            ? t.readiness === "ready"
+            : filter === "review"
+              ? t.readiness === "needs_choice" ||
+                t.readiness === "missing_document" ||
+                t.readiness === "waiting_on_client" ||
+                t.readiness === "client_replied"
+              : t.readiness === "cleared_in_qbo" ||
+                t.readiness === "partial_qbo_match_pending" ||
+                t.readiness === "syncing_to_qbo" ||
+                t.readiness === "undoing_qbo";
 
-    if (!matchesTab) return false;
-    if (!query.trim()) return true;
-    const q = query.toLowerCase();
-    return (
-      t.cleanMerchant.toLowerCase().includes(q) ||
-      t.bankDescription.toLowerCase().includes(q) ||
-      t.proposedCategory.toLowerCase().includes(q)
-    );
-  });
+      if (!matchesTab) return false;
+      if (!query.trim()) return true;
+      const q = query.toLowerCase();
+      return (
+        t.cleanMerchant.toLowerCase().includes(q) ||
+        t.bankDescription.toLowerCase().includes(q) ||
+        t.proposedCategory.toLowerCase().includes(q)
+      );
+    });
+  }, [filter, query, transactions]);
 
-  const PAGE_SIZE = 50;
-  const totalPages = Math.max(1, Math.ceil(filteredTxs.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages - 1);
-  const visibleTxs = showAll
-    ? filteredTxs
-    : filteredTxs.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
-
-  const readySelected = transactions.filter((t) => t.readiness === "ready" && t.selectedForBulk);
-  const readyInView = visibleTxs.filter((t) => t.readiness === "ready");
+  const readySelected = useMemo(
+    () => transactions.filter((t) => t.readiness === "ready" && t.selectedForBulk),
+    [transactions],
+  );
+  const readyInView = useMemo(
+    () => filteredTxs.filter((t) => t.readiness === "ready"),
+    [filteredTxs],
+  );
   const allReadySelected = readyInView.length > 0 && readyInView.every((t) => t.selectedForBulk);
+  const someReadySelected = !allReadySelected && readyInView.some((t) => t.selectedForBulk);
 
-  const accountName = (id: string) => {
-    const a = accounts.find((acc) => acc.id === id);
-    return a ? `${a.name.split(" ")[0]} ${a.mask}` : id;
-  };
+  const accountName = useCallback(
+    (id: string) => {
+      const a = accounts.find((acc) => acc.id === id);
+      return a ? `${a.name.split(" ")[0]} ${a.mask}` : id;
+    },
+    [accounts],
+  );
+
+  const columns = useMemo<TableColumn<BankTransaction>[]>(
+    () => [
+      {
+        key: "select",
+        width: "56px",
+        align: "center",
+        header: (
+          <div className="flex items-center justify-center">
+            <Checkbox
+              checked={allReadySelected}
+              indeterminate={someReadySelected}
+              disabled={readyInView.length === 0}
+              onCheckedChange={onToggleSelectAllReady}
+              aria-label="Select all ready rows"
+            />
+          </div>
+        ),
+        cell: (tx) => {
+          const canCheck = tx.readiness === "ready";
+          return (
+            <div className="flex items-center justify-center" data-row-interactive="true">
+              <Checkbox
+                checked={tx.selectedForBulk && canCheck}
+                disabled={!canCheck}
+                onCheckedChange={() => onToggleBulk(tx.id)}
+                aria-label={`Select ${tx.cleanMerchant}`}
+              />
+            </div>
+          );
+        },
+      },
+      {
+        key: "date",
+        header: "Date",
+        width: "116px",
+        sortable: true,
+        sortValue: (tx) => tx.date,
+        cell: (tx) => (
+          <span className="font-mono text-[11px] text-muted-foreground">{tx.date}</span>
+        ),
+      },
+      {
+        key: "merchant",
+        header: "Merchant / Bank Feed",
+        width: "330px",
+        sortable: true,
+        sortValue: (tx) => tx.cleanMerchant.toLowerCase(),
+        cell: (tx) => {
+          const isSelected = selectedTxId === tx.id;
+          return (
+            <button
+              type="button"
+              aria-label={`Inspect ${tx.cleanMerchant}`}
+              onClick={() => onOpenTxDrawer(tx.id)}
+              className={cn(
+                "flex w-full flex-col text-left leading-tight",
+                isSelected && "text-primary",
+              )}
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-semibold text-foreground hover:text-primary hover:underline">
+                  {tx.cleanMerchant}
+                </span>
+                {tx.userEdited && (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                    <Pencil className="size-2.5" />
+                    Edited
+                  </span>
+                )}
+              </div>
+              <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                {tx.bankDescription}
+              </span>
+            </button>
+          );
+        },
+      },
+      {
+        key: "account",
+        header: "Account",
+        width: "160px",
+        sortable: true,
+        sortValue: (tx) => accountName(tx.accountId),
+        cell: (tx) => (
+          <span className="text-[11px] text-muted-foreground">{accountName(tx.accountId)}</span>
+        ),
+      },
+      {
+        key: "amount",
+        header: "Amount",
+        width: "120px",
+        align: "right",
+        sortable: true,
+        sortValue: (tx) => tx.amount,
+        cell: (tx) => (
+          <span className="text-xs font-semibold text-foreground tabular-nums">
+            {formatSignedMoney(tx.amount)}
+          </span>
+        ),
+      },
+      {
+        key: "proposal",
+        header: "Proposal & Confidence",
+        width: "240px",
+        sortable: true,
+        sortValue: (tx) => tx.aiConfidence,
+        cell: (tx) => (
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="truncate text-foreground">
+              {tx.proposedAction === "match"
+                ? "Match QBO Payment"
+                : tx.proposedAction === "split"
+                  ? `Split (${tx.splitLines?.length ?? 0} lines)`
+                  : tx.proposedCategory}
+            </span>
+            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+              {tx.aiConfidence}%
+            </span>
+          </div>
+        ),
+      },
+      {
+        key: "readiness",
+        header: "Readiness / QBO",
+        width: "184px",
+        align: "right",
+        sortable: true,
+        sortValue: (tx) => tx.readiness,
+        cell: (tx) => (
+          <button
+            type="button"
+            aria-label={`Open ${tx.cleanMerchant} readiness details`}
+            onClick={() => onOpenTxDrawer(tx.id)}
+            className="inline-flex justify-end"
+          >
+            {renderReadinessPill(tx)}
+          </button>
+        ),
+      },
+    ],
+    [
+      accountName,
+      allReadySelected,
+      onOpenTxDrawer,
+      onToggleBulk,
+      onToggleSelectAllReady,
+      readyInView.length,
+      selectedTxId,
+      someReadySelected,
+    ],
+  );
+
+  const selectedIncompleteAccount =
+    selectedAccountId !== "all"
+      ? accounts.find((a) => a.id === selectedAccountId && a.syncStatus === "incomplete_pull")
+      : undefined;
+  const pullGap = selectedIncompleteAccount
+    ? Math.max(
+        1,
+        selectedIncompleteAccount.qboForReviewCount - selectedIncompleteAccount.aqqruePulledCount,
+      )
+    : 0;
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-border bg-background shadow-2xs">
+    <div className="flex min-h-[380px] flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xs max-md:h-[68vh]">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
         <Tabs value={filter} onValueChange={(v) => setFilter(v as TableFilter)} variant="pill">
           <TabsList>
             <TabsTrigger value="all">All ({transactions.length})</TabsTrigger>
@@ -109,17 +298,33 @@ export function FeedTable({
         </Tabs>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search merchant, bank text..."
-              aria-label="Search transactions"
-              className="h-8 w-52 rounded-lg border border-border bg-card/60 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+          <Input
+            type="text"
+            value={query}
+            onChange={setQuery}
+            placeholder="Search merchant, bank text..."
+            aria-label="Search transactions"
+            leftIcon={<Search className="size-3.5" />}
+            classNames={{
+              root: "w-56",
+              field: "h-8 rounded-lg bg-card/60",
+              input: "text-xs pl-8",
+              leftIcon: "left-2.5",
+            }}
+          />
+
+          {selectedIncompleteAccount && (
+            <RefreshButton
+              key={selectedIncompleteAccount.id}
+              onRefresh={() => onRetryAccountPull(selectedIncompleteAccount.id)}
+              labels={{
+                refresh: `Sync ${pullGap} Missing (${selectedIncompleteAccount.aqqruePulledCount}/${selectedIncompleteAccount.qboForReviewCount})`,
+                refreshing: `Pulling ${pullGap}...`,
+                updated: `${selectedIncompleteAccount.qboForReviewCount}/${selectedIncompleteAccount.qboForReviewCount} Synced`,
+              }}
+              className="h-8 rounded-lg bg-amber-600 px-3 text-xs font-semibold text-white hover:bg-amber-700"
             />
-          </div>
+          )}
 
           <StatefulButton
             state={batchSyncState}
@@ -137,171 +342,41 @@ export function FeedTable({
         </div>
       </div>
 
-      {/* Quiet Ledger Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-border bg-card/60 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              <th className="w-10 px-4 py-2.5">
-                <input
-                  type="checkbox"
-                  checked={allReadySelected}
-                  disabled={readyInView.length === 0}
-                  onChange={(e) => onToggleSelectAllReady(e.target.checked)}
-                  aria-label="Select all ready rows"
-                  className="size-3.5 rounded border-border accent-primary"
-                />
-              </th>
-              <th className="px-3 py-2.5">Date</th>
-              <th className="px-3 py-2.5">Merchant / Bank Feed</th>
-              <th className="px-3 py-2.5">Account</th>
-              <th className="px-3 py-2.5 text-right">Amount</th>
-              <th className="px-3 py-2.5">Proposal &amp; Confidence</th>
-              <th className="px-4 py-2.5 text-right">Readiness / QBO</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/70">
-            {visibleTxs.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-xs text-muted-foreground">
-                  No transactions match this filter.
-                </td>
-              </tr>
-            ) : (
-              visibleTxs.map((tx) => {
-                const canCheck = tx.readiness === "ready";
-                const isSelected = selectedTxId === tx.id;
-                const isPartial = tx.readiness === "partial_qbo_match_pending";
-
-                return (
-                  <tr
-                    key={tx.id}
-                    className={cn(
-                      "transition-colors duration-150",
-                      isSelected
-                        ? "bg-primary/[0.06]"
-                        : isPartial
-                          ? "bg-amber-50/60 hover:bg-amber-50 dark:bg-amber-950/20"
-                          : "hover:bg-card/80",
-                    )}
-                  >
-                    <td className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        checked={tx.selectedForBulk && canCheck}
-                        disabled={!canCheck}
-                        onChange={() => onToggleBulk(tx.id)}
-                        aria-label={`Select ${tx.cleanMerchant}`}
-                        className="size-3.5 rounded border-border accent-primary disabled:opacity-35"
-                      />
-                    </td>
-                    <td className="px-3 py-3 font-mono text-[11px] whitespace-nowrap text-muted-foreground">
-                      {tx.date}
-                    </td>
-                    <td className="max-w-xs px-3 py-3">
-                      <button
-                        type="button"
-                        aria-label={`Inspect ${tx.cleanMerchant}`}
-                        onClick={() => onOpenTxDrawer(tx.id)}
-                        className="w-full text-left"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate font-semibold text-foreground hover:text-primary hover:underline">
-                            {tx.cleanMerchant}
-                          </span>
-                          {tx.userEdited && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                              <Pencil className="size-2.5" />
-                              Edited
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate font-mono text-[10px] text-muted-foreground">
-                          {tx.bankDescription}
-                        </p>
-                      </button>
-                    </td>
-                    <td className="px-3 py-3 text-[11px] whitespace-nowrap text-muted-foreground">
-                      {accountName(tx.accountId)}
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold whitespace-nowrap text-foreground tabular-nums">
-                      {formatSignedMoney(tx.amount)}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className="text-foreground">
-                        {tx.proposedAction === "match"
-                          ? "Match QBO Payment"
-                          : tx.proposedAction === "split"
-                            ? `Split (${tx.splitLines?.length ?? 0} lines)`
-                            : tx.proposedCategory}
-                      </span>{" "}
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
-                        {tx.aiConfidence}%
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        aria-label={`Open ${tx.cleanMerchant} readiness details`}
-                        onClick={() => onOpenTxDrawer(tx.id)}
-                      >
-                        {renderReadinessPill(tx)}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+      {/* Virtualized beUI Table with built-in sticky header */}
+      <div ref={viewportRef} className="min-h-0 flex-1">
+        <Table
+          data={filteredTxs}
+          columns={columns}
+          getRowId={(tx) => tx.id}
+          rowHeight={56}
+          height={tableHeight}
+          overscan={10}
+          resizable
+          onRowClick={(tx) => onOpenTxDrawer(tx.id)}
+          getRowClassName={(tx) =>
+            selectedTxId === tx.id
+              ? "bg-primary/[0.06] hover:bg-primary/[0.08]"
+              : tx.readiness === "partial_qbo_match_pending"
+                ? "bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-950/20"
+                : undefined
+          }
+          className="border-0 text-xs"
+          emptyState={
+            <span className="text-xs text-muted-foreground">
+              No transactions match this filter.
+            </span>
+          }
+        />
       </div>
 
-      {filteredTxs.length > PAGE_SIZE && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-[11px] text-muted-foreground">
-          <span>
-            Showing{" "}
-            {showAll
-              ? `1–${filteredTxs.length}`
-              : `${safePage * PAGE_SIZE + 1}–${Math.min(
-                  (safePage + 1) * PAGE_SIZE,
-                  filteredTxs.length,
-                )}`}{" "}
-            of {filteredTxs.length} rows
-          </span>
-          <div className="flex items-center gap-1.5">
-            {!showAll && totalPages > 1 && (
-              <>
-                <button
-                  type="button"
-                  disabled={safePage === 0}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
-                  className="rounded-md border border-border bg-card px-2 py-1 font-medium text-foreground hover:bg-muted disabled:opacity-40"
-                >
-                  Prev
-                </button>
-                <span className="px-1 font-mono tabular-nums">
-                  {safePage + 1}/{totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages - 1}
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                  className="rounded-md border border-border bg-card px-2 py-1 font-medium text-foreground hover:bg-muted disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowAll((v) => !v)}
-              className="rounded-md border border-border bg-card px-2.5 py-1 font-medium text-primary hover:bg-muted"
-            >
-              {showAll ? "Paginate (50)" : `Show all ${filteredTxs.length}`}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Pinned Status Bar */}
+      <div className="flex shrink-0 items-center justify-between border-t border-border bg-card/40 px-4 py-2 text-[11px] text-muted-foreground">
+        <span>
+          Showing {filteredTxs.length} of {transactions.length} rows · Click column headers to sort
+          or drag edges to resize
+        </span>
+        <span className="tabular-nums">{readySelected.length} ready selected for QBO</span>
+      </div>
     </div>
   );
 }

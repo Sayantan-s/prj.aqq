@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A frontend-only prototype answering the Aqqrue bank feed case study. `src/app` is still the untouched create-next-app boilerplate; the product has not been built yet. Read these before designing or building features:
+A frontend-only prototype answering the Aqqrue bank feed case study: one page, all state in memory, every external system simulated. Read these before designing or building features:
 
 - `.docs/Aqqrue-Bank-Feed-Case-Study.pdf`: the brief, and the source of truth for requirements
 - `.docs/AQQRUE_DEMO_ANALYSIS.md`: teardown of Aqqrue's live demo (its layout and vocabulary) and the UX gaps this prototype should fill; screenshots are in `.docs/demo-screenshots/`
@@ -25,16 +25,35 @@ yarn tsc --noEmit   # type check; there is no script for it
 
 No test runner is configured.
 
+`yarn lint` and `yarn format:check` currently fail, only because of installed beUI source (`src/components/motion/`, its helpers in `src/lib/`) plus formatting in `globals.css` and `layout.tsx`. `src/components/bank-feed/` is clean; keep it that way, and pass paths to check or format just your files (`yarn oxlint src/components/bank-feed`, `yarn oxfmt --check <files>`).
+
+## Architecture
+
+**State.** `src/app/page.tsx` renders `BankFeedWorkspace`, which owns all domain state (accounts, transactions, sync logs) and every handler that changes it, including the `setTimeout`-based QuickBooks, client-reply and payroll simulations. The views (`AccountStrip`, `KanbanBoard`, `FeedTable`, `InspectorDrawer`, `SyncLogDrawer`) take data and callbacks as props and keep only local UI state. Edits go through `handleUpdateTx(id, updater)`. There is no persistence; a reload resets the demo.
+
+**`readiness` is the state machine.** `BankTransaction.readiness` (`src/lib/types.ts`) decides where a row appears and what can be done to it; `aiConfidence` is separate and display-only. The main path is:
+
+- `needs_choice`, `missing_document` or `waiting_on_client` → `client_replied` lead to `ready`, or are approved directly once complete (`canApproveNow` in `InspectorDrawer`)
+- approval → `syncing_to_qbo` → `cleared_in_qbo`, or `partial_qbo_match_pending` when the row has `faultTriggerOnApprove`
+- a partial row recovers through "finish matching" or, when `qboCheckStatus` is `unconfirmed_timeout`, "re-check"; both reuse the existing `qboEntryId`
+- undo → `undoing_qbo` → `ready`
+
+Each view groups rows by `readiness` independently, so adding or changing a state means updating the Kanban columns, the `FeedTable` tabs and `renderReadinessPill`, the `InspectorDrawer` sections, and the client-switcher priorities in `BankFeedWorkspace`.
+
+**Mock data** (`src/lib/mock-data.ts`) is assembled, not listed. `ACCOUNT_BLUEPRINTS` sets each account's QuickBooks and pulled counts, `EXPLICIT_TRANSACTIONS` holds the scenario rows, and generated routine rows fill each account up to its `pulledCount`. `MISSING_SYNC_ROWS`, keyed `clientId:accountId`, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components to script replies and samples, so search before renaming one.
+
+**UI primitives** in `src/components/motion/` are beUI source installed through the `@beui` registry in `components.json`, along with `src/lib/hooks/`, `src/lib/sounds/` and helpers such as `layers.ts` and `ease.ts`. Reuse these before writing new controls, and check for local changes before reinstalling one, since that overwrites the file.
+
 ## Stack details that affect how you write code
 
 - **Cache Components** (`cacheComponents` and `partialPrefetching` in `next.config.ts`): data fetching is dynamic by default and cached only through `"use cache"`. The `runtime` route segment config is unsupported. Navigating away hides a route with React `<Activity>` instead of unmounting it, so component state survives while effects are cleaned up and re-run.
 - **React Compiler** is on (`reactCompiler`), so manual `useMemo`/`useCallback` is rarely needed.
-- **Tailwind v4** runs through a Turbopack loader rule in `next.config.ts`. There is no PostCSS or `tailwind.config` file; theme tokens live in `@theme` in `src/app/globals.css`.
+- **Tailwind v4** runs through a Turbopack loader rule in `next.config.ts`. There is no PostCSS or `tailwind.config` file; theme tokens live in `src/app/globals.css`. Dark mode is driven by a `.dark` class, not the OS setting, and nothing applies that class yet.
 - Import alias: `@/*` maps to `src/*`.
 
 ## Vendored skills
 
-`.agents/skills/` holds third-party skills pinned by `skills-lock.json` (Next.js, React, and composition practices, plus beUI components). `.claude/skills/` symlinks to them so Claude Code can load them; when adding a skill, add a link there too. Where they disagree with the docs in `node_modules/next/dist/docs/`, follow the docs.
+`.agents/skills/` holds third-party skills pinned by `skills-lock.json` (Next.js and React practices, beUI, and animation, gesture and UI-polish guidance). `.claude/skills/` symlinks to them so Claude Code can load them; when adding a skill, add a link there too. Where they disagree with the docs in `node_modules/next/dist/docs/`, follow the docs.
 
 ## Domain rules from the brief
 

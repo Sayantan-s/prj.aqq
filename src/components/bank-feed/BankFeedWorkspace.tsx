@@ -3,20 +3,22 @@
 import {
   AlertTriangle,
   Building2,
+  CheckCircle2,
+  ChevronsUpDown,
   Database,
   Kanban,
   MessageSquare,
   RotateCcw,
-  Sparkles,
   Table2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AnimatedToastStack,
   useAnimatedToastStack,
 } from "@/components/motion/animated-toast-stack";
 import { Button } from "@/components/motion/button/base";
 import type { ButtonState } from "@/components/motion/button/stateful";
+import { CommandPalette, type CommandItem } from "@/components/motion/command-palette";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { TooltipProvider } from "@/components/motion/tooltip";
 import {
@@ -28,11 +30,11 @@ import {
 } from "@/lib/mock-data";
 import type { BankAccount, BankTransaction, SyncEventLog } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { AccountStrip } from "./AccountStrip";
 import { FeedTable } from "./FeedTable";
 import { InspectorDrawer } from "./InspectorDrawer";
 import { KanbanBoard } from "./KanbanBoard";
 import { SyncLogDrawer } from "./SyncLogDrawer";
-import { SyncStrip } from "./SyncStrip";
 
 type ViewMode = "kanban" | "table";
 
@@ -44,11 +46,16 @@ export function BankFeedWorkspace() {
   const [accountsByClient, setAccountsByClient] =
     useState<Record<string, BankAccount[]>>(INITIAL_ACCOUNTS);
   const [transactions, setTransactions] = useState<BankTransaction[]>(INITIAL_TRANSACTIONS);
+  const transactionsRef = useRef<BankTransaction[]>(transactions);
+  useEffect(() => {
+    transactionsRef.current = transactions;
+  }, [transactions]);
   const [logs, setLogs] = useState<SyncEventLog[]>(INITIAL_SYNC_LOGS);
 
   const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [syncLogOpen, setSyncLogOpen] = useState(false);
+  const [clientPaletteOpen, setClientPaletteOpen] = useState(false);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
   const [batchSyncState, setBatchSyncState] = useState<ButtonState>("idle");
 
@@ -128,6 +135,67 @@ export function BankFeedWorkspace() {
     (c) => clientStatusMeta[c.id]?.hasSyncFault,
   ).map((c) => c.id);
 
+  const clientCommandItems = useMemo<CommandItem[]>(() => {
+    const scored = CLIENT_PROFILES.map((client) => {
+      const meta = clientStatusMeta[client.id];
+      const unread = unreadRepliesByClient[client.id] ?? 0;
+      const isP0 = Boolean(meta?.hasSyncFault || meta?.hasCheckFault);
+      const isP1 = !isP0 && (unread > 0 || (meta?.needsInput ?? 0) > 0 || meta?.hasMatchChoice);
+      const priority = isP0 ? 0 : isP1 ? 1 : 2;
+      const group = isP0
+        ? "P0 · Sync & QBO Check Faults"
+        : isP1
+          ? "P1 · Client Replies & Review"
+          : "Healthy · Routine Feeds";
+
+      const pills: string[] = [];
+      if (meta?.hasSyncFault) pills.push(`${meta.pulled}/${meta.qbo} sync`);
+      if (meta?.hasCheckFault) pills.push("Check");
+      if (meta?.hasMatchChoice) pills.push("Match");
+      if (unread > 0) pills.push(`${unread} reply`);
+
+      return {
+        priority,
+        item: {
+          id: `client-${client.id}`,
+          label: client.name,
+          group,
+          icon: isP0 ? AlertTriangle : isP1 ? MessageSquare : CheckCircle2,
+          keywords: [
+            client.contactName,
+            client.modeLabel,
+            meta?.hasSyncFault ? "sync fault incomplete pull" : "",
+            meta?.hasCheckFault ? "approve check qbo fault" : "",
+            meta?.hasMatchChoice ? "choose match" : "",
+            unread > 0 ? "client reply unread" : "",
+          ].filter(Boolean),
+          badge:
+            pills.length > 0 ? (
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                  isP0
+                    ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                    : "bg-sky-500/15 text-sky-800 dark:text-sky-300",
+                )}
+              >
+                {pills.join(" · ")}
+              </span>
+            ) : (
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                {meta?.pulled ?? 0} OK
+              </span>
+            ),
+          hint: client.id === activeClientId ? "Active" : `${meta?.pulled ?? 0} rows`,
+          onSelect: () => handleSelectClient(client.id),
+        } satisfies CommandItem,
+      };
+    });
+
+    scored.sort((a, b) => a.priority - b.priority);
+    return scored.map((s) => s.item);
+  }, [activeClientId, clientStatusMeta, unreadRepliesByClient]);
+
   const appendLog = (
     clientId: string,
     actor: SyncEventLog["actor"],
@@ -170,26 +238,27 @@ export function BankFeedWorkspace() {
 
   // Non-destructive pull retry: keeps local edits intact and appends missing rows
   const handleRetryAccountPull = async (accountId: string) => {
+    const targetClientId = activeClientId;
     await new Promise((r) => setTimeout(r, 950));
-    const key = `${activeClientId}:${accountId}`;
-    const targetAccount = (accountsByClient[activeClientId] ?? []).find((a) => a.id === accountId);
+    const key = `${targetClientId}:${accountId}`;
+    const targetAccount = (accountsByClient[targetClientId] ?? []).find((a) => a.id === accountId);
     const missingPool = MISSING_SYNC_ROWS[key] ?? [];
-    let recoveredCount = 0;
-    let recoveredNames = "";
+    const existingIds = new Set(transactionsRef.current.map((t) => t.id));
+    const missing = missingPool.filter((r) => !existingIds.has(r.id));
+    const recoveredCount = missing.length;
+    const recoveredNames = missing
+      .slice(0, 2)
+      .map((m) => m.cleanMerchant)
+      .join(", ");
 
     setTransactions((prev) => {
-      const existing = new Set(prev.map((t) => t.id));
-      const missing = missingPool.filter((r) => !existing.has(r.id));
-      recoveredCount = missing.length;
-      recoveredNames = missing
-        .slice(0, 2)
-        .map((m) => m.cleanMerchant)
-        .join(", ");
-      return [...missing, ...prev];
+      const prevIds = new Set(prev.map((t) => t.id));
+      const toAppend = missingPool.filter((r) => !prevIds.has(r.id));
+      return [...toAppend, ...prev];
     });
     setAccountsByClient((prev) => ({
       ...prev,
-      [activeClientId]: (prev[activeClientId] ?? []).map((acc) =>
+      [targetClientId]: (prev[targetClientId] ?? []).map((acc) =>
         acc.id === accountId
           ? {
               ...acc,
@@ -203,10 +272,10 @@ export function BankFeedWorkspace() {
     }));
     const totalCount = targetAccount?.qboForReviewCount ?? recoveredCount;
     appendLog(
-      activeClientId,
+      targetClientId,
       "aqqrue_sync",
       `${targetAccount?.name ?? accountId} Pull Recovered (${totalCount}/${totalCount} rows)`,
-      `Appended ${recoveredCount} missing row(s)${recoveredNames ? ` (${recoveredNames}...)` : ""} while preserving all existing edits.`,
+      `Appended ${recoveredCount} missing row(s)${recoveredNames ? ` (${recoveredNames}${recoveredCount > 2 ? "..." : ""})` : ""} while preserving all existing edits.`,
     );
     showToast({
       status: "success",
@@ -423,40 +492,44 @@ export function BankFeedWorkspace() {
   const syncRowsToQbo = (txIds: string[], isBatch = false) => {
     if (txIds.length === 0) return;
     if (isBatch) setBatchSyncState("loading");
+    const targetClientId = activeClientId;
+    const idSet = new Set(txIds);
 
     setTransactions((prev) =>
       prev.map((t) =>
-        txIds.includes(t.id) ? { ...t, readiness: "syncing_to_qbo", selectedForBulk: false } : t,
+        idSet.has(t.id) ? { ...t, readiness: "syncing_to_qbo", selectedForBulk: false } : t,
       ),
     );
 
     window.setTimeout(() => {
-      let clearedCount = 0;
-      let partialCount = 0;
-      let partialTxId: string | undefined;
+      const targetTxs = transactionsRef.current.filter((t) => idSet.has(t.id));
+      const partialTxs = targetTxs.filter((t) => t.faultTriggerOnApprove === "partial_match_fail");
+      const clearedTxs = targetTxs.filter((t) => t.faultTriggerOnApprove !== "partial_match_fail");
+      const clearedCount = clearedTxs.length;
+      const partialCount = partialTxs.length;
+      const partialTx = partialTxs[0];
 
       setTransactions((prev) =>
         prev.map((t, idx) => {
-          if (!txIds.includes(t.id)) return t;
+          if (!idSet.has(t.id)) return t;
 
           if (t.faultTriggerOnApprove === "partial_match_fail") {
-            partialCount += 1;
-            partialTxId = t.id;
             return {
               ...t,
               readiness: "partial_qbo_match_pending",
               qboEntryId: "QBO-EXP-#8831",
               qboBankRowCleared: false,
+              qboCheckStatus: "match_failed",
               qboSyncNote: "Expense #8831 created in QBO, bank-feed match failed.",
             };
           }
 
-          clearedCount += 1;
           return {
             ...t,
             readiness: "cleared_in_qbo",
             qboEntryId: `QBO-${t.proposedAction === "match" ? "MCH" : t.proposedAction === "split" ? "SPL" : "EXP"}-#${8820 + idx}`,
             qboBankRowCleared: true,
+            qboCheckStatus: "verified",
             qboSyncNote:
               t.proposedAction === "match"
                 ? "Matched to QBO Bill Payment & moved to Categorized."
@@ -470,27 +543,26 @@ export function BankFeedWorkspace() {
         window.setTimeout(() => setBatchSyncState("idle"), 1800);
       }
 
-      if (partialCount > 0 && partialTxId) {
+      if (partialCount > 0 && partialTx) {
         appendLog(
-          activeClientId,
+          targetClientId,
           "fault",
           `Partial QBO Result (${clearedCount} cleared, ${partialCount} match pending)`,
-          `${clearedCount} rows moved to Categorized. Expense #8831 created, but bank-feed match failed.`,
+          `${clearedCount} rows moved to Categorized. ${partialTx.cleanMerchant} created Expense #8831, but bank-feed match failed.`,
         );
         showToast({
           status: "error",
-          title: `${clearedCount} cleared · 1 QBO match pending`,
-          description:
-            "QBO Expense #8831 was created, but its bank row didn't clear. Finish matching without recreating.",
+          title: `${clearedCount} cleared · ${partialCount} QBO match pending`,
+          description: `${partialTx.cleanMerchant} Expense #8831 was created, but its bank row didn't clear. Finish matching without recreating.`,
           duration: 0,
           action: {
             label: "Finish Match →",
-            onClick: () => handleOpenTxDrawer(partialTxId as string),
+            onClick: () => handleOpenTxDrawer(partialTx.id),
           },
         });
       } else {
         appendLog(
-          activeClientId,
+          targetClientId,
           "qbo_api",
           `Synced ${clearedCount} row(s) to QuickBooks`,
           `Confirmed ${clearedCount} row(s) moved from For Review → Categorized.`,
@@ -609,9 +681,16 @@ export function BankFeedWorkspace() {
 
   return (
     <TooltipProvider delay={160} skipDelay={300}>
-      <div className="min-h-screen bg-background text-foreground">
+      <div
+        className={cn(
+          "bg-background text-foreground",
+          viewMode === "table"
+            ? "flex min-h-screen flex-col md:h-screen md:overflow-hidden"
+            : "min-h-screen",
+        )}
+      >
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
+        <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-background/90 backdrop-blur-md">
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
             {/* Left: Brand + Scoped Client Switcher (No "All Clients" filter on Kanban) */}
             <div className="flex flex-wrap items-center gap-3">
@@ -634,32 +713,25 @@ export function BankFeedWorkspace() {
 
               <div className="hidden h-6 w-px bg-border sm:block" />
 
-              {/* Client Selector */}
-              <div className="flex items-center gap-2">
+              {/* Searchable Priority-Grouped Client Switcher (scales to 10-50+ clients) */}
+              <button
+                type="button"
+                aria-label="Switch client"
+                onClick={() => setClientPaletteOpen(true)}
+                className="inline-flex h-8 press items-center gap-2 rounded-lg border border-border bg-card/70 px-2.5 text-xs font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-card"
+              >
                 <Building2 className="size-3.5 text-muted-foreground" />
-                <select
-                  aria-label="Select client"
-                  value={activeClientId}
-                  onChange={(e) => handleSelectClient(e.target.value)}
-                  className="h-8 max-w-[300px] rounded-lg border border-border bg-card/70 px-2.5 text-xs font-semibold text-foreground focus:border-primary focus:outline-none"
-                >
-                  {CLIENT_PROFILES.map((client, idx) => {
-                    const unread = unreadRepliesByClient[client.id] ?? 0;
-                    const meta = clientStatusMeta[client.id];
-                    const tags: string[] = [];
-                    if (meta?.hasSyncFault) tags.push(`Sync ${meta.pulled}/${meta.qbo}`);
-                    if (meta?.hasMatchChoice) tags.push("Match");
-                    if (meta?.hasCheckFault) tags.push("Check");
-                    if (unread > 0) tags.push(`● ${unread} reply`);
-                    return (
-                      <option key={client.id} value={client.id}>
-                        {idx + 1}. {client.name}
-                        {tags.length > 0 ? ` [${tags.join(" · ")}]` : ` (${meta?.pulled ?? 0} OK)`}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+                <span className="max-w-[180px] truncate">{activeClient.name}</span>
+                {clientStatusMeta[activeClientId]?.hasSyncFault && (
+                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 tabular-nums dark:text-amber-300">
+                    {clientStatusMeta[activeClientId].pulled}/{clientStatusMeta[activeClientId].qbo}
+                  </span>
+                )}
+                <kbd className="hidden rounded border border-border bg-background px-1 py-0.5 font-sans text-[10px] font-medium text-muted-foreground sm:inline-block">
+                  ⌘K
+                </kbd>
+                <ChevronsUpDown className="size-3.5 text-muted-foreground" />
+              </button>
             </div>
 
             {/* Center: Kanban vs Table Dual-Mode Tabs */}
@@ -707,7 +779,7 @@ export function BankFeedWorkspace() {
                 </button>
               )}
 
-              <Button
+              {/* <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setDemoMenuOpen((v) => !v)}
@@ -715,7 +787,7 @@ export function BankFeedWorkspace() {
               >
                 <Sparkles className="size-3.5 text-primary" />
                 Demo Controls
-              </Button>
+              </Button> */}
 
               <Button
                 variant="secondary"
@@ -799,18 +871,27 @@ export function BankFeedWorkspace() {
         </header>
 
         {/* Main Content */}
-        <main className="mx-auto flex max-w-[1440px] flex-col gap-5 px-4 py-5 sm:px-6">
-          <SyncStrip
-            accounts={clientAccounts}
-            selectedAccountId={selectedAccountId}
-            onSelectAccount={setSelectedAccountId}
-            onRetryAccountPull={handleRetryAccountPull}
-          />
+        <main
+          className={cn(
+            "mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-6",
+            viewMode === "table" && "min-h-0 flex-1",
+          )}
+        >
+          <div className="shrink-0">
+            <AccountStrip
+              key={activeClientId}
+              accounts={clientAccounts}
+              selectedAccountId={selectedAccountId}
+              onSelectAccount={setSelectedAccountId}
+              onRetryAccountPull={handleRetryAccountPull}
+            />
+          </div>
 
           {viewMode === "kanban" ? (
             <KanbanBoard
               clientName={activeClient.name}
               accounts={clientAccounts}
+              selectedAccountId={selectedAccountId}
               transactions={accountFilteredTxs}
               selectedTxId={selectedTxId}
               batchSyncState={batchSyncState}
@@ -827,10 +908,12 @@ export function BankFeedWorkspace() {
           ) : (
             <FeedTable
               accounts={clientAccounts}
+              selectedAccountId={selectedAccountId}
               transactions={accountFilteredTxs}
               selectedTxId={selectedTxId}
               batchSyncState={batchSyncState}
               onOpenTxDrawer={handleOpenTxDrawer}
+              onRetryAccountPull={handleRetryAccountPull}
               onToggleBulk={(txId) =>
                 handleUpdateTx(txId, (prev) => ({
                   ...prev,
@@ -887,6 +970,17 @@ export function BankFeedWorkspace() {
           accounts={clientAccounts}
           transactions={clientTxs}
           logs={logs.filter((l) => l.clientId === activeClientId)}
+        />
+
+        {/* Priority-Grouped Searchable Client Palette (Cmd+K) */}
+        <CommandPalette
+          items={clientCommandItems}
+          open={clientPaletteOpen}
+          onOpenChange={setClientPaletteOpen}
+          shortcut="k"
+          recent="aqqrue-client-switcher"
+          placeholder="Search 12 clients by name, sync fault, match, check, or reply..."
+          emptyMessage="No clients match that search."
         />
 
         {/* Morphing Toast Island */}

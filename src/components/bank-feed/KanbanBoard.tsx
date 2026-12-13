@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronUp,
   Clock,
   FileWarning,
   GitMerge,
@@ -13,12 +14,20 @@ import {
   Sparkles,
   Split,
   Undo2,
+  X,
 } from "lucide-react";
+import { useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
 import { HoldActionButton } from "@/components/motion/hold-action-button";
 import { NumberTicker } from "@/components/motion/number-ticker";
+import {
+  MorphPopover,
+  MorphPopoverContent,
+  MorphPopoverTrigger,
+} from "@/components/motion/popover-morph";
 import { RefreshButton } from "@/components/motion/refresh-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/motion/tooltip";
 import type { BankAccount, BankTransaction } from "@/lib/types";
@@ -28,6 +37,7 @@ import { formatMoney, formatSignedMoney } from "./format";
 interface KanbanBoardProps {
   clientName: string;
   accounts: BankAccount[];
+  selectedAccountId: string | "all";
   transactions: BankTransaction[];
   selectedTxId: string | null;
   batchSyncState: ButtonState;
@@ -45,6 +55,7 @@ interface KanbanBoardProps {
 export function KanbanBoard({
   clientName,
   accounts,
+  selectedAccountId,
   transactions,
   selectedTxId,
   batchSyncState,
@@ -68,7 +79,11 @@ export function KanbanBoard({
   const sampleTx =
     readyRoutineTxs.find((t) => t.id === "tx-figma-120") ?? readyRoutineTxs[0] ?? null;
 
-  const incompleteAccounts = accounts.filter((a) => a.syncStatus === "incomplete_pull");
+  const incompleteAccounts = accounts.filter(
+    (a) =>
+      a.syncStatus === "incomplete_pull" &&
+      (selectedAccountId === "all" || a.id === selectedAccountId),
+  );
   const partialFaultTxs = transactions.filter((t) => t.readiness === "partial_qbo_match_pending");
   const p0Count = incompleteAccounts.length + partialFaultTxs.length;
 
@@ -91,7 +106,7 @@ export function KanbanBoard({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cn("flex flex-col gap-4", clearedTxs.length > 0 && "pb-16")}>
       {/* Routine Fast-Lane Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -213,8 +228,9 @@ export function KanbanBoard({
               <article
                 key={tx.id}
                 className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border border-amber-400/80 bg-background p-3.5 shadow-2xs transition-colors duration-150 ease-(--ease-out) hover:border-amber-500",
-                  selectedTxId === tx.id && "ring-2 ring-amber-400/60",
+                  "flex flex-col gap-2.5 rounded-xl border border-amber-400/80 bg-background p-3.5 transition-[border-color,background-color] duration-150 ease-(--ease-out) hover:border-amber-500",
+                  selectedTxId === tx.id &&
+                    "border-amber-500 bg-gradient-to-br from-amber-500/[0.12] via-amber-400/[0.04] to-background dark:from-amber-500/[0.2]",
                 )}
               >
                 <button
@@ -295,8 +311,9 @@ export function KanbanBoard({
               <article
                 key={tx.id}
                 className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border border-sky-300 bg-background p-3.5 shadow-2xs transition-colors duration-150 ease-(--ease-out) hover:border-sky-500",
-                  selectedTxId === tx.id && "ring-2 ring-sky-400/50",
+                  "flex flex-col gap-2.5 rounded-xl border border-sky-300 bg-background p-3.5 transition-[border-color,background-color] duration-150 ease-(--ease-out) hover:border-sky-500",
+                  selectedTxId === tx.id &&
+                    "border-sky-500 bg-gradient-to-br from-sky-500/[0.12] via-sky-400/[0.04] to-background dark:from-sky-500/[0.2]",
                 )}
               >
                 <button
@@ -371,11 +388,12 @@ export function KanbanBoard({
               <article
                 key={tx.id}
                 className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border bg-background p-3.5 shadow-2xs transition-colors duration-150 ease-(--ease-out) hover:border-border-strong",
+                  "flex flex-col gap-2.5 rounded-xl border bg-background p-3.5 transition-[border-color,background-color] duration-150 ease-(--ease-out) hover:border-border-strong",
                   isSplit && !tx.reportAttached
                     ? "border-rose-300 dark:border-rose-900"
                     : "border-border",
-                  selectedTxId === tx.id && "ring-2 ring-primary/40",
+                  selectedTxId === tx.id &&
+                    "border-primary/70 bg-gradient-to-br from-primary/[0.11] via-emerald-500/[0.04] to-background",
                 )}
               >
                 <div className="flex w-full items-center justify-between gap-2">
@@ -467,8 +485,9 @@ export function KanbanBoard({
               <article
                 key={tx.id}
                 className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border border-border bg-background p-3.5 shadow-2xs transition-colors duration-150 ease-(--ease-out) hover:border-border-strong",
-                  selectedTxId === tx.id && "ring-2 ring-primary/40",
+                  "flex flex-col gap-2.5 rounded-xl border border-border bg-background p-3.5 transition-[border-color,background-color] duration-150 ease-(--ease-out) hover:border-border-strong",
+                  selectedTxId === tx.id &&
+                    "border-primary/70 bg-gradient-to-br from-primary/[0.11] via-emerald-500/[0.04] to-background",
                 )}
               >
                 <button
@@ -521,73 +540,155 @@ export function KanbanBoard({
         </KanbanColumn>
       </div>
 
-      {/* Inline Recently Synced & Hold-to-Undo Strip */}
+      {/* Floating Recently Synced & Hold-to-Undo Dock (Option A) */}
       {clearedTxs.length > 0 && (
-        <section className="rounded-xl border border-border bg-card/60 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 text-primary" />
+        <ClearedQboDock
+          clearedTxs={clearedTxs}
+          onOpenTxDrawer={onOpenTxDrawer}
+          onUndoSync={onUndoSync}
+        />
+      )}
+    </div>
+  );
+}
+
+function ClearedQboDock({
+  clearedTxs,
+  onOpenTxDrawer,
+  onUndoSync,
+}: {
+  clearedTxs: BankTransaction[];
+  onOpenTxDrawer: (txId: string) => void;
+  onUndoSync: (txId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const latest = clearedTxs[0];
+
+  return (
+    <MorphPopover
+      open={open}
+      onOpenChange={setOpen}
+      className="fixed bottom-4 left-4 z-30 sm:left-6"
+    >
+      <MorphPopoverTrigger>
+        <button
+          type="button"
+          className={cn(
+            "relative flex items-center gap-3 overflow-hidden rounded-full border border-border bg-background/95 px-4 py-2 text-xs shadow-[0_10px_28px_-8px_rgb(0_0_0/0.18)] backdrop-blur-md transition-[transform,border-color,background-color] duration-150 ease-(--ease-out)",
+            !reduceMotion && "active:scale-[0.97]",
+            open
+              ? "border-primary/60 bg-card"
+              : "[@media(hover:hover)_and_(pointer:fine)]:hover:border-border-strong",
+          )}
+        >
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-0 right-5 left-5 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent"
+          />
+          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground tabular-nums">
+            <CheckCircle2 className="size-3.5 text-primary" />
+            <NumberTicker value={clearedTxs.length} duration={0.45} /> Cleared in QBO
+          </span>
+          {latest && (
+            <span className="hidden border-l border-border pl-3 text-[11px] text-muted-foreground sm:inline">
+              Last: {latest.cleanMerchant} {formatSignedMoney(latest.amount)}
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
+            {open ? "Hide" : "Review & Undo"}
+            <ChevronUp
+              className={cn(
+                "size-3 transition-transform duration-200 ease-(--ease-out)",
+                open && "rotate-180",
+              )}
+            />
+          </span>
+        </button>
+      </MorphPopoverTrigger>
+
+      <MorphPopoverContent
+        side="top"
+        align="start"
+        sideOffset={10}
+        radius={16}
+        className="w-[min(92vw,520px)] overflow-hidden p-0"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-card/70 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="size-4 text-primary" />
+            <div>
               <h3 className="text-xs font-semibold text-foreground">
                 Verified in QuickBooks &ldquo;Categorized&rdquo; ({clearedTxs.length})
               </h3>
+              <p className="text-[11px] text-muted-foreground">
+                Hold to Undo waits for QBO to confirm unmatching &amp; voiding.
+              </p>
             </div>
-            <span className="text-[11px] text-muted-foreground">
-              Undo waits for QBO to confirm both unmatching the bank row and voiding the ledger
-              entry.
-            </span>
           </div>
+          <button
+            type="button"
+            aria-label="Close cleared items tray"
+            onClick={() => setOpen(false)}
+            className="flex size-7 press items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
 
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
-            {clearedTxs.map((tx) => {
-              const isUndoing = tx.readiness === "undoing_qbo";
-              return (
-                <div
-                  key={tx.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2.5"
+        <div className="max-h-[280px] divide-y divide-border/70 overflow-y-auto overscroll-contain">
+          {clearedTxs.map((tx) => {
+            const isUndoing = tx.readiness === "undoing_qbo";
+            return (
+              <div
+                key={tx.id}
+                className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-card/60"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTxDrawer(tx.id);
+                  }}
+                  className="min-w-0 flex-1 text-left"
                 >
-                  <button
-                    type="button"
-                    onClick={() => onOpenTxDrawer(tx.id)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {tx.cleanMerchant}
-                      </span>
-                      <span className="font-mono text-[10px] text-primary">{tx.qboEntryId}</span>
-                    </div>
-                    <p className="truncate text-[11px] text-muted-foreground">
-                      {formatSignedMoney(tx.amount)} · {tx.qboSyncNote}
-                    </p>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-semibold text-foreground">
+                      {tx.cleanMerchant}
+                    </span>
+                    <span className="font-mono text-[10px] text-primary">{tx.qboEntryId}</span>
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {formatSignedMoney(tx.amount)} · {tx.qboSyncNote}
+                  </p>
+                </button>
 
-                  {isUndoing ? (
-                    <AnimatedBadge status="loading" size="sm">
-                      Confirming Undo
-                    </AnimatedBadge>
-                  ) : (
-                    <HoldActionButton
-                      type="horizontal"
-                      holdDuration={1100}
-                      holdingLabel="Keep holding..."
-                      completeLabel="Unmatching..."
-                      onHoldComplete={() => onUndoSync(tx.id)}
-                      className="h-7 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-                      fillClassName="bg-rose-600/20"
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <Undo2 className="size-3" />
-                        Hold to Undo
-                      </span>
-                    </HoldActionButton>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-    </div>
+                {isUndoing ? (
+                  <AnimatedBadge status="loading" size="sm">
+                    Confirming Undo
+                  </AnimatedBadge>
+                ) : (
+                  <HoldActionButton
+                    type="horizontal"
+                    holdDuration={1100}
+                    holdingLabel="Keep holding..."
+                    completeLabel="Unmatching..."
+                    onHoldComplete={() => onUndoSync(tx.id)}
+                    className="h-7 shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                    fillClassName="bg-rose-600/20"
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <Undo2 className="size-3" />
+                      Hold to Undo
+                    </span>
+                  </HoldActionButton>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </MorphPopoverContent>
+    </MorphPopover>
   );
 }
 
@@ -604,11 +705,44 @@ function KanbanColumn({
   emptyText: string;
   children: React.ReactNode;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollTop, setCanScrollTop] = useState(false);
+  const [canScrollBottom, setCanScrollBottom] = useState(false);
+
+  const updateScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollTop(el.scrollTop > 4);
+    setCanScrollBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 4);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const frame = requestAnimationFrame(updateScroll);
+    if (typeof ResizeObserver === "undefined") {
+      return () => cancelAnimationFrame(frame);
+    }
+    const ro = new ResizeObserver(updateScroll);
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [count, updateScroll]);
+
   const toneClass = {
     amber: "border-amber-300/70 bg-amber-50/40 dark:bg-amber-950/10",
     blue: "border-sky-300/70 bg-sky-50/40 dark:bg-sky-950/10",
     neutral: "border-border bg-card/70",
     muted: "border-border bg-card/40",
+  }[tone];
+
+  const fadeBg = {
+    amber: "from-amber-50/95 dark:from-amber-950/80",
+    blue: "from-sky-50/95 dark:from-sky-950/80",
+    neutral: "from-card/95",
+    muted: "from-card/95",
   }[tone];
 
   const badgeTone = {
@@ -625,8 +759,13 @@ function KanbanColumn({
       : [];
 
   return (
-    <div className={cn("flex min-h-[340px] flex-col gap-2.5 rounded-2xl border p-3", toneClass)}>
-      <div className="flex items-center justify-between px-1 py-0.5">
+    <div
+      className={cn(
+        "flex h-[460px] flex-col gap-2.5 rounded-2xl border p-3 lg:h-[calc(100vh-390px)] lg:max-h-[540px] lg:min-h-[380px]",
+        toneClass,
+      )}
+    >
+      <div className="flex shrink-0 items-center justify-between px-1 py-0.5">
         <div className="flex items-center gap-1.5">
           {tone === "amber" && <AlertTriangle className="size-3.5 text-amber-700" />}
           <h2 className="text-xs font-semibold tracking-tight text-foreground">{title}</h2>
@@ -641,14 +780,37 @@ function KanbanColumn({
         </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2.5">
-        {list.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border/80 p-5 text-center">
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{emptyText}</p>
-          </div>
-        ) : (
-          children
-        )}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          onScroll={updateScroll}
+          className="flex h-full [scrollbar-width:thin] flex-col gap-2.5 overflow-y-auto overscroll-contain pr-0.5 [-ms-overflow-style:none]"
+        >
+          {list.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border/80 p-5 text-center">
+              <p className="text-[11px] leading-relaxed text-muted-foreground">{emptyText}</p>
+            </div>
+          ) : (
+            children
+          )}
+        </div>
+
+        <div
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute top-0 right-0 left-0 h-5 bg-gradient-to-b to-transparent transition-opacity duration-150 ease-(--ease-out)",
+            fadeBg,
+            canScrollTop ? "opacity-100" : "opacity-0",
+          )}
+        />
+        <div
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute right-0 bottom-0 left-0 h-6 bg-gradient-to-t to-transparent transition-opacity duration-150 ease-(--ease-out)",
+            fadeBg,
+            canScrollBottom ? "opacity-100" : "opacity-0",
+          )}
+        />
       </div>
     </div>
   );
