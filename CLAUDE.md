@@ -34,7 +34,7 @@ No test runner is configured.
 
 ## Vendored skills
 
-`.agents/skills/` holds third-party skills pinned by `skills-lock.json` (Next.js, React, and composition practices, plus beUI components). They are not under `.claude/skills`, so read the relevant `SKILL.md` directly. Where they disagree with the docs in `node_modules/next/dist/docs/`, follow the docs.
+`.agents/skills/` holds third-party skills pinned by `skills-lock.json` (Next.js, React, and composition practices, plus beUI components). `.claude/skills/` symlinks to them so Claude Code can load them; when adding a skill, add a link there too. Where they disagree with the docs in `node_modules/next/dist/docs/`, follow the docs.
 
 ## Domain rules from the brief
 
