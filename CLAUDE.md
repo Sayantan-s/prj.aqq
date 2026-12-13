@@ -20,12 +20,23 @@ yarn dev            # dev server (Turbopack)
 yarn build
 yarn lint           # oxlint (not ESLint); yarn lint:fix to autofix
 yarn format         # oxfmt (not Prettier), also sorts Tailwind classes; yarn format:check to verify
-yarn tsc --noEmit   # type check; there is no script for it
+yarn typecheck
+yarn codegen        # regenerate the API client; run after changing contracts, operations or routes
+yarn test:api       # production build, then API checks against a temporary server and state file
 ```
 
-No test runner is configured.
+The API checks in `scripts/api-acceptance.ts` are the only tests. To run one after a build: `yarn tsx --test-name-pattern="payroll" scripts/api-acceptance.ts`.
 
 `yarn lint` and `yarn format:check` currently fail, only because of installed beUI source (`src/components/motion/`, its helpers in `src/lib/`) plus formatting in `globals.css` and `layout.tsx`. `src/components/bank-feed/` is clean; keep it that way, and pass paths to check or format just your files (`yarn oxlint src/components/bank-feed`, `yarn oxfmt --check <files>`).
+
+## API
+
+Full design: `.docs/API_LLD.md`. **The UI does not use the API yet**; it still keeps its own in-memory copy through the `src/lib/mock-data.ts` re-export, as described under Architecture.
+
+- `src/lib/bank-feed/contracts.ts` and `operations.ts` (Zod) are the single source. Routes in `src/app/api` bind to them through `handleApi` (`src/server/http.ts`), which validates both directions and builds the `{ success, data, error, requestId }` envelope.
+- `yarn codegen` generates `src/lib/api/openapi.json` and `src/lib/api/generated/`. Never edit those. `/docs` renders the spec with Scalar. App code imports from `@/lib/api`.
+- Business rules live in `src/server/bank-feed/service.ts`. State is one JSON file, `.data/bank-feed.json`, reached only through `store.ts`, whose writes are serialized within a single process.
+- Client replies arrive by themselves a few seconds after a question. There is no timer: they are stored with a due time and delivered by the next read. `useIncomingMessages` polls for them.
 
 ## Architecture
 
@@ -40,7 +51,7 @@ No test runner is configured.
 
 Each view groups rows by `readiness` independently, so adding or changing a state means updating the Kanban columns, the `FeedTable` tabs and `renderReadinessPill`, the `InspectorDrawer` sections, and the client-switcher priorities in `BankFeedWorkspace`.
 
-**Mock data** (`src/lib/mock-data.ts`) is assembled, not listed. `ACCOUNT_BLUEPRINTS` sets each account's QuickBooks and pulled counts, `EXPLICIT_TRANSACTIONS` holds the scenario rows, and generated routine rows fill each account up to its `pulledCount`. `MISSING_SYNC_ROWS`, keyed `clientId:accountId`, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components to script replies and samples, so search before renaming one.
+**Seed data** (`src/server/bank-feed/seed-data.ts`) is assembled, not listed. `ACCOUNT_BLUEPRINTS` sets each account's QuickBooks and pulled counts, `EXPLICIT_TRANSACTIONS` holds the scenario rows, and generated routine rows fill each account up to its `pulledCount`. `MISSING_SYNC_ROWS`, keyed `clientId:accountId`, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components to script replies and samples, so search before renaming one.
 
 **UI primitives** in `src/components/motion/` are beUI source installed through the `@beui` registry in `components.json`, along with `src/lib/hooks/`, `src/lib/sounds/` and helpers such as `layers.ts` and `ease.ts`. Reuse these before writing new controls, and check for local changes before reinstalling one, since that overwrites the file.
 

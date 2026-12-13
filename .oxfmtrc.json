@@ -16,6 +16,8 @@
     ".agents/**",
     ".docs/**",
     "skills-lock.json",
+    "src/lib/api/generated/**",
+    "src/lib/api/openapi.json",
     "package-lock.json"
   ]
 }
