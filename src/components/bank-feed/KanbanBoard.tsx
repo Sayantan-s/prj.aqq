@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronUp,
   Clock,
+  FilePenLine,
   FileWarning,
   GitMerge,
   Link2,
@@ -16,7 +17,6 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
@@ -30,15 +30,19 @@ import {
 } from "@/components/motion/popover-morph";
 import { RefreshButton } from "@/components/motion/refresh-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/motion/tooltip";
-import type { BankAccount, BankTransaction } from "@/lib/types";
+import type { Account } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatMoney, formatSignedMoney } from "./format";
+import { RelativeTime } from "./relative-time";
+import type { FeedRow } from "./types";
+import { undoStatus, UndoStatusIcon } from "./UndoPanel";
+import { useRememberedScroll } from "./use-remembered-scroll";
 
 interface KanbanBoardProps {
   clientName: string;
-  accounts: BankAccount[];
+  accounts: Account[];
   selectedAccountId: string | "all";
-  transactions: BankTransaction[];
+  transactions: FeedRow[];
   selectedTxId: string | null;
   batchSyncState: ButtonState;
   onOpenTxDrawer: (txId: string) => void;
@@ -47,7 +51,7 @@ interface KanbanBoardProps {
   onApproveSingle: (txId: string) => void;
   onFinishMatchingQbo: (txId: string) => void;
   onRecheckQboStatus: (txId: string) => void;
-  onSimulateReply: (txId: string) => void;
+  onAskClient: (txId: string) => void;
   onUndoSync: (txId: string) => void;
   onSwitchToTable: () => void;
 }
@@ -65,7 +69,7 @@ export function KanbanBoard({
   onApproveSingle,
   onFinishMatchingQbo,
   onRecheckQboStatus,
-  onSimulateReply,
+  onAskClient,
   onUndoSync,
   onSwitchToTable,
 }: KanbanBoardProps) {
@@ -95,6 +99,7 @@ export function KanbanBoard({
   const needsJudgmentTxs = transactions.filter(
     (t) => t.readiness === "needs_choice" || t.readiness === "missing_document",
   );
+  const correctionDrafts = transactions.filter((t) => t.correction?.status === "draft");
   const waitingTxs = transactions.filter((t) => t.readiness === "waiting_on_client");
   const clearedTxs = transactions.filter(
     (t) => t.readiness === "cleared_in_qbo" || t.readiness === "undoing_qbo",
@@ -106,7 +111,8 @@ export function KanbanBoard({
   };
 
   return (
-    <div className={cn("flex flex-col gap-4", clearedTxs.length > 0 && "pb-16")}>
+    // The bottom padding keeps the last cards clear of the floating dock.
+    <div className="flex flex-col gap-4 pb-16">
       {/* Routine Fast-Lane Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -128,7 +134,7 @@ export function KanbanBoard({
                 Kept off Kanban
               </span>
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground max-sm:min-h-[3lh]">
               {clientName} routine charges (94%+ AI confidence). Spot-check or bulk-approve{" "}
               {preSelectedBatchTxs.length} selected rows to QuickBooks.
             </p>
@@ -141,9 +147,11 @@ export function KanbanBoard({
               variant="secondary"
               size="sm"
               onClick={() => onOpenTxDrawer(sampleTx.id)}
-              className="rounded-lg"
+              className="w-[186px] rounded-lg"
             >
-              Spot-check ({sampleTx.cleanMerchant} ${formatMoney(sampleTx.amount)})
+              <span className="truncate">
+                Spot-check ({sampleTx.cleanMerchant} ${formatMoney(sampleTx.amount)})
+              </span>
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={onSwitchToTable} className="rounded-lg">
@@ -164,7 +172,7 @@ export function KanbanBoard({
                   : readyRoutineTxs.map((t) => t.id),
               )
             }
-            className="rounded-lg"
+            className="w-[168px] rounded-lg"
           >
             Approve{" "}
             {preSelectedBatchTxs.length > 0 ? preSelectedBatchTxs.length : readyRoutineTxs.length}{" "}
@@ -208,7 +216,7 @@ export function KanbanBoard({
                     refreshing: `Pulling ${Math.max(1, acc.qboForReviewCount - acc.aqqruePulledCount)}...`,
                     updated: `${acc.qboForReviewCount}/${acc.qboForReviewCount} Synced`,
                   }}
-                  className="h-7 rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                  className="h-7 min-w-[146px] justify-center rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
                 />
                 <Button
                   variant="outline"
@@ -302,9 +310,7 @@ export function KanbanBoard({
           emptyText="Unblocked client replies & uploaded split reports land here."
         >
           {readyToResumeTxs.map((tx) => {
-            const latestReply = [...(tx.clientMessages ?? [])]
-              .reverse()
-              .find((m) => m.sender === "client");
+            const latestReply = [...tx.clientMessages].reverse().find((m) => m.sender === "client");
             const isSyncing = tx.readiness === "syncing_to_qbo";
 
             return (
@@ -341,9 +347,11 @@ export function KanbanBoard({
                     ) : (
                       <p className="mt-1 text-[11px] text-muted-foreground">
                         {tx.proposedAction === "split"
-                          ? `${tx.splitLines?.length ?? 0} balanced lines ($${formatMoney(tx.amount)}) ready`
+                          ? isSplitBalanced(tx)
+                            ? `${tx.splitLines.length} balanced lines ($${formatMoney(tx.amount)}) ready`
+                            : `Split lines don't add up to $${formatMoney(tx.amount)} yet`
                           : tx.proposedAction === "match"
-                            ? `Matched to ${tx.matchCandidates?.find((c) => c.id === tx.selectedMatchId)?.qboRef}`
+                            ? `Matched to ${tx.matchCandidates.find((c) => c.id === tx.selectedMatchId)?.qboRef}`
                             : `Proposed: ${tx.proposedCategory}`}
                       </p>
                     )}
@@ -353,7 +361,7 @@ export function KanbanBoard({
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <Button
                     size="sm"
-                    disabled={isSyncing}
+                    disabled={isSyncing || (tx.proposedAction === "split" && !isSplitBalanced(tx))}
                     onClick={() => onApproveSingle(tx.id)}
                     className="h-7 rounded-lg px-2.5 text-[11px]"
                   >
@@ -377,10 +385,45 @@ export function KanbanBoard({
         {/* Column 3: P1/P2 Needs Accountant Judgment */}
         <KanbanColumn
           title="P1/P2 · Needs Judgment"
-          count={needsJudgmentTxs.length}
+          count={needsJudgmentTxs.length + correctionDrafts.length}
           tone="neutral"
           emptyText="No ambiguous matches or missing documents remaining."
         >
+          {correctionDrafts.map((tx) => (
+            <article
+              key={`correction-${tx.id}`}
+              className="rounded-xl border border-border bg-background p-3.5 transition-colors duration-150 ease-(--ease-out) hover:border-border-strong"
+            >
+              <button
+                type="button"
+                onClick={() => onOpenTxDrawer(tx.id)}
+                className="flex w-full flex-col gap-2.5 text-left"
+              >
+                <span className="flex w-full items-center justify-between gap-2">
+                  <AnimatedBadge
+                    status="neutral"
+                    size="sm"
+                    icon={<FilePenLine className="size-3" />}
+                  >
+                    Approve Correction
+                  </AnimatedBadge>
+                  <span className="text-xs font-semibold text-foreground tabular-nums">
+                    {formatSignedMoney(tx.amount)}
+                  </span>
+                </span>
+                <span>
+                  <span className="block text-xs font-semibold text-foreground">
+                    {tx.cleanMerchant} · {accountLabel(tx.accountId)}
+                  </span>
+                  <span className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+                    Moves ${formatMoney(tx.amount)} from {tx.correction?.fromCategory} to{" "}
+                    {tx.correction?.toCategory}, dated in an open period.
+                  </span>
+                </span>
+                <span className="text-[11px] font-medium text-primary">Review Draft →</span>
+              </button>
+            </article>
+          ))}
           {needsJudgmentTxs.map((tx) => {
             const isMatch = tx.proposedAction === "match";
             const isSplit = tx.proposedAction === "split";
@@ -419,7 +462,7 @@ export function KanbanBoard({
                         {isSplit
                           ? "Blocked: No CSV"
                           : isMatch
-                            ? `Choose Match (${tx.matchCandidates?.length ?? 2})`
+                            ? `Choose Match (${tx.matchCandidates.length})`
                             : "Needs Info"}
                       </AnimatedBadge>
                     </button>
@@ -462,9 +505,20 @@ export function KanbanBoard({
                       ? "Upload Payroll Report →"
                       : isMatch
                         ? "Pick QBO Match →"
-                        : "Ask Client or Edit →"}
+                        : "Choose a Category →"}
                   </span>
                 </button>
+                {!isSplit && !isMatch && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onAskClient(tx.id)}
+                    className="h-7 self-start rounded-lg px-2.5 text-[11px]"
+                  >
+                    <MessageSquare className="size-3" />
+                    Ask Client
+                  </Button>
+                )}
               </article>
             );
           })}
@@ -478,9 +532,7 @@ export function KanbanBoard({
           emptyText="Ask a client about a vague charge to park it here without blocking other work."
         >
           {waitingTxs.map((tx) => {
-            const lastQ = [...(tx.clientMessages ?? [])]
-              .reverse()
-              .find((m) => m.sender === "accountant");
+            const lastQ = [...tx.clientMessages].reverse().find((m) => m.sender === "accountant");
             return (
               <article
                 key={tx.id}
@@ -497,7 +549,13 @@ export function KanbanBoard({
                 >
                   <div className="flex w-full items-center justify-between gap-2">
                     <AnimatedBadge status="neutral" size="sm" icon={<Clock className="size-3" />}>
-                      {tx.askedAgoLabel ?? "Waiting"}
+                      {tx.askedAt ? (
+                        <>
+                          Asked <RelativeTime value={tx.askedAt} />
+                        </>
+                      ) : (
+                        "Waiting"
+                      )}
                     </AnimatedBadge>
                     <span className="text-xs font-semibold text-foreground tabular-nums">
                       {formatSignedMoney(tx.amount)}
@@ -519,11 +577,11 @@ export function KanbanBoard({
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() => onSimulateReply(tx.id)}
+                    onClick={() => onAskClient(tx.id)}
                     className="h-7 rounded-lg px-2.5 text-[11px]"
                   >
                     <MessageSquare className="size-3" />
-                    Simulate Reply
+                    Open Chat
                   </Button>
                   <Button
                     variant="ghost"
@@ -531,7 +589,7 @@ export function KanbanBoard({
                     onClick={() => onOpenTxDrawer(tx.id)}
                     className="h-7 rounded-lg px-2 text-[11px]"
                   >
-                    Thread
+                    Details
                   </Button>
                 </div>
               </article>
@@ -557,26 +615,24 @@ function ClearedQboDock({
   onOpenTxDrawer,
   onUndoSync,
 }: {
-  clearedTxs: BankTransaction[];
+  clearedTxs: FeedRow[];
   onOpenTxDrawer: (txId: string) => void;
   onUndoSync: (txId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const reduceMotion = useReducedMotion();
   const latest = clearedTxs[0];
 
   return (
     <MorphPopover
       open={open}
       onOpenChange={setOpen}
-      className="fixed bottom-4 left-4 z-30 sm:left-6"
+      className="fixed bottom-4 left-4 z-30 sm:left-[50%] sm:translate-x-[-50%]"
     >
       <MorphPopoverTrigger>
         <button
           type="button"
           className={cn(
-            "relative flex items-center gap-3 overflow-hidden rounded-full border border-border bg-background/95 px-4 py-2 text-xs shadow-[0_10px_28px_-8px_rgb(0_0_0/0.18)] backdrop-blur-md transition-[transform,border-color,background-color] duration-150 ease-(--ease-out)",
-            !reduceMotion && "active:scale-[0.97]",
+            "relative flex w-[calc(100vw-6rem)] items-center justify-between gap-3 overflow-hidden rounded-full border border-border bg-background/95 p-4 text-xs shadow-[0_10px_28px_-8px_rgb(0_0_0/0.18)] backdrop-blur-md transition-[transform,border-color,background-color] duration-150 ease-(--ease-out) sm:w-[30rem]",
             open
               ? "border-primary/60 bg-card"
               : "[@media(hover:hover)_and_(pointer:fine)]:hover:border-border-strong",
@@ -622,7 +678,7 @@ function ClearedQboDock({
                 Verified in QuickBooks &ldquo;Categorized&rdquo; ({clearedTxs.length})
               </h3>
               <p className="text-[11px] text-muted-foreground">
-                Hold to Undo waits for QBO to confirm unmatching &amp; voiding.
+                Undo checks QuickBooks first, and stops if the entry is locked or was edited.
               </p>
             </div>
           </div>
@@ -639,6 +695,7 @@ function ClearedQboDock({
         <div className="max-h-[280px] divide-y divide-border/70 overflow-y-auto overscroll-contain">
           {clearedTxs.map((tx) => {
             const isUndoing = tx.readiness === "undoing_qbo";
+            const status = undoStatus(tx);
             return (
               <div
                 key={tx.id}
@@ -663,26 +720,42 @@ function ClearedQboDock({
                   </p>
                 </button>
 
-                {isUndoing ? (
-                  <AnimatedBadge status="loading" size="sm">
-                    Confirming Undo
-                  </AnimatedBadge>
-                ) : (
-                  <HoldActionButton
-                    type="horizontal"
-                    holdDuration={1100}
-                    holdingLabel="Keep holding..."
-                    completeLabel="Unmatching..."
-                    onHoldComplete={() => onUndoSync(tx.id)}
-                    className="h-7 shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-                    fillClassName="bg-rose-600/20"
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      <Undo2 className="size-3" />
-                      Hold to Undo
-                    </span>
-                  </HoldActionButton>
-                )}
+                {/* One width for every state, so the row text never moves. */}
+                <div className="flex w-[136px] shrink-0 justify-center">
+                  {isUndoing ? (
+                    <AnimatedBadge status="loading" size="sm">
+                      Checking QBO
+                    </AnimatedBadge>
+                  ) : status ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenTxDrawer(tx.id);
+                      }}
+                      className="inline-flex h-7 w-full press items-center justify-center gap-1 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-card"
+                    >
+                      <UndoStatusIcon tx={tx} />
+                      {status}
+                    </button>
+                  ) : (
+                    <HoldActionButton
+                      type="horizontal"
+                      holdDuration={1100}
+                      labelClassName="text-[11px] tracking-normal"
+                      holdingLabel="Keep holding..."
+                      completeLabel="Unmatching..."
+                      onHoldComplete={() => onUndoSync(tx.id)}
+                      className="h-7 w-full min-w-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                      fillClassName="-left-6 bg-rose-600/20 [&_svg]:text-rose-600/20"
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <Undo2 className="size-3" />
+                        Hold to Undo
+                      </span>
+                    </HoldActionButton>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -692,17 +765,20 @@ function ClearedQboDock({
   );
 }
 
-function KanbanColumn({
+/** Pass `loading` with skeleton cards as children while the rows are on their way. */
+export function KanbanColumn({
   title,
-  count,
+  count = 0,
   tone,
   emptyText,
+  loading = false,
   children,
 }: {
   title: string;
-  count: number;
+  count?: number;
   tone: "amber" | "blue" | "neutral" | "muted";
-  emptyText: string;
+  emptyText?: string;
+  loading?: boolean;
   children: React.ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -730,6 +806,7 @@ function KanbanColumn({
       ro.disconnect();
     };
   }, [count, updateScroll]);
+  useRememberedScroll(title, scrollRef);
 
   const toneClass = {
     amber: "border-amber-300/70 bg-amber-50/40 dark:bg-amber-950/10",
@@ -773,7 +850,7 @@ function KanbanColumn({
         <span
           className={cn(
             "inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-            badgeTone,
+            loading ? "bg-foreground/[0.07] text-transparent" : badgeTone,
           )}
         >
           {count}
@@ -814,4 +891,9 @@ function KanbanColumn({
       </div>
     </div>
   );
+}
+
+function isSplitBalanced({ splitLines, amount }: FeedRow) {
+  const total = splitLines.reduce((sum, line) => sum + line.amount, 0);
+  return splitLines.length > 0 && Math.abs(total - Math.abs(amount)) < 0.01;
 }

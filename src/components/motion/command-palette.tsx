@@ -70,6 +70,8 @@ export interface CommandPaletteProps {
   placeholder?: string;
   /** Text shown when no command matches. Default: "No results found." */
   emptyMessage?: string;
+  /** Shown in place of the list while `items` are still loading. */
+  loading?: ReactNode;
   /** Whether the palette is open, for controlled use. */
   open?: boolean;
   /** Called with the new open state when the palette opens or closes. */
@@ -141,6 +143,7 @@ export function CommandPalette({
   shortcut = "k",
   placeholder: placeholderProp,
   emptyMessage: emptyMessageProp,
+  loading,
   open: controlledOpen,
   onOpenChange,
   labels,
@@ -278,7 +281,7 @@ export function CommandPalette({
     [entries],
   );
 
-  const visibleHeight = Math.min(Math.max(listHeight, LIST_MIN), LIST_MAX);
+  const visibleHeight = loading ? LIST_MAX : Math.min(Math.max(listHeight, LIST_MIN), LIST_MAX);
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => listRef.current,
@@ -464,7 +467,9 @@ export function CommandPalette({
                   // paddingEnd), so its offsets match the scroll position.
                   className="overflow-y-auto overscroll-contain px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  {rows.length === 0 ? (
+                  {loading ? (
+                    loading
+                  ) : rows.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                       <span
                         aria-hidden="true"

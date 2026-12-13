@@ -1,15 +1,32 @@
 import {
   type Account,
+  type Category,
   type ClientSummary,
+  type Conversation,
   type ErrorCode,
+  type QboChange,
   type Readiness,
   type SyncLog,
   toCents,
+  type UndoBlock,
   type UpdateTransactionRequest,
 } from "@/lib/bank-feed/contracts";
 import { ApiException } from "../errors";
-import { LATENCY_MS, PAYROLL_RATIO, payrollFileName, replyDelay, scriptedReply } from "./scripts";
-import { type DemoState, missingRows, type StoredTransaction } from "./seed";
+import {
+  LATENCY_MS,
+  PAYROLL_RATIO,
+  payrollFileName,
+  replyDelay,
+  scriptedReply,
+  TYPING_MS,
+} from "./scripts";
+import {
+  type DemoState,
+  missingRows,
+  newQboEntry,
+  type QboEntry,
+  type StoredTransaction,
+} from "./seed";
 import { CLIENT_PROFILES } from "./seed-data";
 import { store } from "./store";
 
@@ -88,6 +105,7 @@ function deliverReply(state: DemoState, tx: StoredTransaction, timestamp: string
   const asked = tx.pendingReply;
   tx.pendingReply = null;
   tx.clientMessages.push(message);
+  tx.unreadReplies += 1;
   state.inbox.push({
     clientId: client.id,
     clientName: client.name,
@@ -134,11 +152,52 @@ async function readState() {
  * returns only a fresh cursor, so old messages never show up as new.
  */
 export async function listIncomingMessages(after?: string) {
-  const { seedId, inbox } = await readState();
+  const { seedId, inbox, transactions } = await readState();
   const [cursorSeed, position] = after?.split(":") ?? [];
   const seen =
     cursorSeed === seedId && /^\d+$/.test(position ?? "") ? Number(position) : inbox.length;
-  return { cursor: `${seedId}:${inbox.length}`, messages: inbox.slice(seen) };
+  const typingBy = new Date(Date.now() + TYPING_MS).toISOString();
+  return {
+    cursor: `${seedId}:${inbox.length}`,
+    messages: inbox.slice(seen),
+    typingTransactionIds: transactions.flatMap((tx) =>
+      tx.pendingReply && tx.pendingReply.dueAt <= typingBy ? [tx.id] : [],
+    ),
+  };
+}
+
+function toConversation(tx: StoredTransaction): Conversation {
+  const client = requireClient(tx.clientId);
+  return {
+    transactionId: tx.id,
+    clientId: client.id,
+    clientName: client.name,
+    contactName: client.contactName,
+    merchant: tx.cleanMerchant,
+    amount: tx.amount,
+    date: tx.date,
+    readiness: tx.readiness,
+    proposedAction: tx.proposedAction,
+    proposedCategory: tx.proposedCategory,
+    messages: tx.clientMessages,
+    unreadCount: tx.unreadReplies,
+  };
+}
+
+export async function listConversations() {
+  const latest = (c: Conversation) => c.messages.at(-1)?.timestamp ?? "";
+  return (await readState()).transactions
+    .filter((tx) => tx.clientMessages.length > 0)
+    .map(toConversation)
+    .toSorted((a, b) => latest(b).localeCompare(latest(a)));
+}
+
+export function markConversationRead(id: string) {
+  return store.update((state) => {
+    const tx = requireTransaction(state, id);
+    tx.unreadReplies = 0;
+    return toConversation(tx);
+  });
 }
 
 // ---- Reads ----
@@ -154,6 +213,7 @@ export async function listClients(): Promise<ClientSummary[]> {
       stats: {
         pulledCount: accounts.reduce((sum, a) => sum + a.aqqruePulledCount, 0),
         qboForReviewCount: accounts.reduce((sum, a) => sum + a.qboForReviewCount, 0),
+        accountCount: accounts.length,
         incompleteAccountCount: accounts.filter((a) => a.syncStatus === "incomplete_pull").length,
         matchChoiceCount: count("needs_choice"),
         qboFaultCount: count("partial_qbo_match_pending"),
@@ -162,7 +222,9 @@ export async function listClients(): Promise<ClientSummary[]> {
             t.readiness === "waiting_on_client" ||
             (t.readiness === "missing_document" && t.proposedAction !== "split"),
         ).length,
+        waitingCount: count("waiting_on_client"),
         unreadReplyCount: count("client_replied"),
+        correctionDraftCount: rows.filter((t) => t.correction?.status === "draft").length,
       },
       nextReplyTransactionId: rows.find((t) => t.readiness === "client_replied")?.id ?? null,
     };
@@ -280,6 +342,7 @@ export function askClient(id: string, text: string) {
       text,
     });
     tx.askedAt = timestamp;
+    tx.unreadReplies = 0;
     tx.pendingReply = {
       dueAt: new Date(now.getTime() + replyDelay()).toISOString(),
       category: tx.proposedCategory,
@@ -436,7 +499,10 @@ function post(state: DemoState, tx: StoredTransaction) {
   tx.qboEntryId =
     match?.qboRef ??
     `QBO-${tx.proposedAction === "split" ? "SPL" : "EXP"}-#${state.nextQboEntryNumber++}`;
+  tx.qboEntry = newQboEntry(tx, new Date().toISOString());
+  tx.postedSyncToken = tx.qboEntry.syncToken;
   tx.suggestedForBulk = false;
+  tx.unreadReplies = 0;
 
   if (tx.faultTriggerOnApprove === "partial_match_fail") {
     tx.readiness = "partial_qbo_match_pending";
@@ -547,12 +613,98 @@ export function recheckTransaction(id: string) {
   });
 }
 
-export function undoTransaction(id: string) {
+/** What differs between the entry Aqqrue posted and the one QuickBooks has now. */
+function changesInQbo(tx: StoredTransaction, entry: QboEntry): QboChange[] {
+  const describe = (lines: StoredTransaction["splitLines"]) =>
+    lines.map((l) => `${l.category} ${formatMoney(l.amount)}`).join(", ");
+  const isSplit = tx.proposedAction === "split";
+  const pairs: QboChange[] = [
+    { field: "vendor", posted: tx.vendorName, current: entry.vendor },
+    ...(isSplit
+      ? []
+      : [{ field: "category" as const, posted: tx.proposedCategory, current: entry.category }]),
+    { field: "memo", posted: tx.memo, current: entry.memo },
+    ...(isSplit
+      ? [
+          {
+            field: "split_lines" as const,
+            posted: describe(tx.splitLines),
+            current: describe(entry.splitLines),
+          },
+        ]
+      : []),
+  ];
+  return pairs.filter((pair) => pair.posted !== pair.current);
+}
+
+/** Why QuickBooks' current state rules an undo out, or null. A lock outranks an edit. */
+function findUndoBlock(tx: StoredTransaction): UndoBlock | null {
+  if (tx.correction?.status === "posted" && tx.correction.qboEntryId) {
+    return { reason: "corrected", entryId: tx.correction.qboEntryId };
+  }
+  const entry = tx.qboEntry;
+  if (entry?.reconciledThrough) {
+    return { reason: "reconciled", statementEndDate: entry.reconciledThrough };
+  }
+  const { closedThrough } = requireClient(tx.clientId);
+  if (closedThrough && tx.date <= closedThrough) return { reason: "period_closed", closedThrough };
+
+  // Undoing a match leaves the entry alone, so edits to it don't matter.
+  if (entry && tx.proposedAction !== "match" && entry.syncToken !== tx.postedSyncToken) {
+    return {
+      reason: "edited_in_qbo",
+      syncToken: entry.syncToken,
+      editedBy: entry.editedBy,
+      editedAt: entry.editedAt,
+      changes: changesInQbo(tx, entry),
+    };
+  }
+  return null;
+}
+
+function describeBlock(block: UndoBlock) {
+  switch (block.reason) {
+    case "reconciled":
+      return `Reconciled on the statement ending ${block.statementEndDate}.`;
+    case "period_closed":
+      return `Books are closed through ${block.closedThrough}.`;
+    case "corrected":
+      return `Already corrected by ${block.entryId}.`;
+    case "edited_in_qbo":
+      return `${block.editedBy} edited the entry after Aqqrue posted it.`;
+  }
+}
+
+function requireCleared(state: DemoState, id: string) {
+  const tx = requireTransaction(state, id);
+  if (tx.readiness !== "cleared_in_qbo") {
+    throw invalidState("This transaction hasn't cleared in QuickBooks.");
+  }
+  return tx;
+}
+
+/**
+ * Re-reads the QuickBooks entry, then undoes it or stores why not. `overwriteSyncToken` allows
+ * discarding the edits in that version, never a lock and never edits made since.
+ */
+export function undoTransaction(id: string, overwriteSyncToken?: string) {
   return updateAfter(LATENCY_MS.undo, (state) => {
-    const tx = requireTransaction(state, id);
-    if (tx.readiness !== "cleared_in_qbo") {
-      throw invalidState("Only a transaction that cleared in QuickBooks can be undone.");
+    const tx = requireCleared(state, id);
+    const block = findUndoBlock(tx);
+    const overwrite = block?.reason === "edited_in_qbo" && block.syncToken === overwriteSyncToken;
+    if (block && !overwrite) {
+      tx.undoBlock = block;
+      addLog(
+        state,
+        tx.clientId,
+        "qbo_api",
+        `Undo Stopped (${tx.cleanMerchant})`,
+        `${describeBlock(block)} Nothing was changed in QuickBooks.`,
+      );
+      const outcome = block.reason === "edited_in_qbo" ? block.reason : "blocked";
+      return { outcome, effect: null, transaction: tx } as const;
     }
+
     const effect = tx.proposedAction === "match" ? "match_removed" : "entry_voided";
     addLog(
       state,
@@ -561,14 +713,129 @@ export function undoTransaction(id: string) {
       `Confirmed QBO Undo (${tx.cleanMerchant})`,
       effect === "match_removed"
         ? `Bank row unmatched. ${tx.qboEntryId} was left unchanged.`
-        : `Bank row unmatched and ${tx.qboEntryId} voided.`,
+        : `Bank row unmatched and ${tx.qboEntryId} voided${
+            overwrite ? `, including edits by ${block.editedBy}` : ""
+          }.`,
     );
     tx.readiness = "ready";
     tx.qboEntryId = null;
     tx.qboBankRowCleared = false;
     tx.qboCheckStatus = null;
     tx.qboSyncNote = null;
-    return { transaction: tx, effect } as const;
+    tx.qboEntry = null;
+    tx.postedSyncToken = null;
+    tx.undoBlock = null;
+    tx.correction = null;
+    return { outcome: "undone", effect, transaction: tx } as const;
+  });
+}
+
+export function acceptQboVersion(id: string, syncToken: string) {
+  return updateAfter(LATENCY_MS.recheck, (state) => {
+    const tx = requireCleared(state, id);
+    const entry = tx.qboEntry;
+    if (!entry || tx.undoBlock?.reason !== "edited_in_qbo") {
+      throw invalidState("There are no QuickBooks edits to accept.");
+    }
+    if (entry.syncToken !== syncToken) {
+      tx.undoBlock = findUndoBlock(tx);
+      return { accepted: false, transaction: tx };
+    }
+    tx.vendorName = entry.vendor;
+    tx.proposedCategory = entry.category;
+    tx.memo = entry.memo;
+    tx.splitLines = structuredClone(entry.splitLines);
+    tx.postedSyncToken = entry.syncToken;
+    tx.undoBlock = null;
+    tx.qboSyncNote = `Updated to match edits by ${entry.editedBy} in QuickBooks.`;
+    addLog(
+      state,
+      tx.clientId,
+      "accountant",
+      `Kept QuickBooks Version (${tx.cleanMerchant})`,
+      `Copied edits by ${entry.editedBy} to Aqqrue. ${tx.qboEntryId} stays cleared.`,
+    );
+    return { accepted: true, transaction: tx };
+  });
+}
+
+// ---- Corrections ----
+
+/** YYYY-MM-DD in the server's time zone, not UTC, so a late-night entry isn't dated a day off. */
+const today = () => new Date().toLocaleDateString("en-CA");
+
+/**
+ * The bank money really moved, so a correction only moves the amount between categories. It never
+ * touches the bank account or the locked entry.
+ */
+export function saveCorrection(
+  id: string,
+  { toCategory, memo }: { toCategory: Category; memo: string },
+) {
+  return store.update((state) => {
+    const tx = requireCleared(state, id);
+    const block = findUndoBlock(tx);
+    if (block?.reason !== "reconciled" && block?.reason !== "period_closed") {
+      throw invalidState("Only a transaction locked in QuickBooks needs a correction.");
+    }
+    if (tx.proposedAction !== "categorize" || !tx.qboEntry) {
+      throw invalidState("Correct splits and matched entries in QuickBooks.");
+    }
+    if (toCategory === tx.qboEntry.category) {
+      throw new ApiException("INVALID_REQUEST", `It is already under ${toCategory}.`);
+    }
+    tx.undoBlock = block;
+    tx.correction = {
+      status: "draft",
+      date: today(),
+      fromCategory: tx.qboEntry.category,
+      toCategory,
+      memo,
+      amount: Math.abs(tx.amount),
+      qboEntryId: null,
+    };
+    return tx;
+  });
+}
+
+function requireDraft(state: DemoState, id: string) {
+  const tx = requireTransaction(state, id);
+  if (tx.correction?.status !== "draft") throw invalidState("There is no draft correction.");
+  return { tx, draft: tx.correction };
+}
+
+export function discardCorrection(id: string) {
+  return store.update((state) => {
+    const { tx } = requireDraft(state, id);
+    tx.correction = null;
+    return tx;
+  });
+}
+
+export function approveCorrection(id: string) {
+  return updateAfter(LATENCY_MS.approve, (state) => {
+    const { tx, draft } = requireDraft(state, id);
+    if (tx.qboEntry?.category !== draft.fromCategory) {
+      throw invalidState(
+        "The entry's category changed in QuickBooks. Discard this draft and redo it.",
+      );
+    }
+    const entryId = `QBO-JE-#${state.nextQboEntryNumber++}`;
+    tx.correction = {
+      ...draft,
+      status: "posted",
+      date: today(),
+      qboEntryId: entryId,
+    };
+    tx.undoBlock = { reason: "corrected", entryId };
+    addLog(
+      state,
+      tx.clientId,
+      "qbo_api",
+      `Correction Posted (${entryId})`,
+      `Moved ${formatMoney(draft.amount)} from ${draft.fromCategory} to ${draft.toCategory} for ${tx.cleanMerchant}. ${tx.qboEntryId} was left unchanged.`,
+    );
+    return tx;
   });
 }
 

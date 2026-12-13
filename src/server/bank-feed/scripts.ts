@@ -1,10 +1,13 @@
 import type { Category } from "@/lib/bank-feed/contracts";
 
 /** Simulated QuickBooks response times, in milliseconds. */
-export const LATENCY_MS = { pull: 950, approve: 850, undo: 850, finishMatch: 650, recheck: 650 };
+export const LATENCY_MS = { pull: 2000, approve: 1500, undo: 1300, finishMatch: 800, recheck: 650 };
 
 /** How long the client takes to answer, picked at random within this range. */
 const REPLY_DELAY_MS = { min: 4_000, max: 9_000 };
+
+/** The client shows as typing for this long before the reply lands. Longer than one poll. */
+export const TYPING_MS = 3_500;
 
 export const replyDelay = () =>
   REPLY_DELAY_MS.min + Math.random() * (REPLY_DELAY_MS.max - REPLY_DELAY_MS.min);

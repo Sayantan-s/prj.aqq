@@ -3,8 +3,8 @@
 import { type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { approveTransactions, askClient, attachPayrollReport, finishMatch, getTransaction, listAccounts, listClients, listIncomingMessages, listSyncLogs, listTransactions, type Options, pullAccount, recheckTransaction, resetDemo, simulateClientReply, undoTransaction, updateTransaction } from '../sdk.gen';
-import type { ApproveTransactionsData, ApproveTransactionsError, ApproveTransactionsResponse, AskClientData, AskClientError, AskClientResponse, AttachPayrollReportData, AttachPayrollReportError, AttachPayrollReportResponse, FinishMatchData, FinishMatchError, FinishMatchResponse, GetTransactionData, GetTransactionError, GetTransactionResponse, ListAccountsData, ListAccountsError, ListAccountsResponse, ListClientsData, ListClientsError, ListClientsResponse, ListIncomingMessagesData, ListIncomingMessagesError, ListIncomingMessagesResponse, ListSyncLogsData, ListSyncLogsError, ListSyncLogsResponse, ListTransactionsData, ListTransactionsError, ListTransactionsResponse, PullAccountData, PullAccountError, PullAccountResponse, RecheckTransactionData, RecheckTransactionError, RecheckTransactionResponse, ResetDemoData, ResetDemoError, ResetDemoResponse, SimulateClientReplyData, SimulateClientReplyError, SimulateClientReplyResponse, UndoTransactionData, UndoTransactionError, UndoTransactionResponse, UpdateTransactionData, UpdateTransactionError, UpdateTransactionResponse } from '../types.gen';
+import { acceptQboVersion, approveCorrection, approveTransactions, askClient, attachPayrollReport, discardCorrection, finishMatch, getTransaction, listAccounts, listClients, listConversations, listIncomingMessages, listSyncLogs, listTransactions, markConversationRead, type Options, pullAccount, recheckTransaction, resetDemo, saveCorrection, simulateClientReply, undoTransaction, updateTransaction } from '../sdk.gen';
+import type { AcceptQboVersionData, AcceptQboVersionError, AcceptQboVersionResponse, ApproveCorrectionData, ApproveCorrectionError, ApproveCorrectionResponse, ApproveTransactionsData, ApproveTransactionsError, ApproveTransactionsResponse, AskClientData, AskClientError, AskClientResponse, AttachPayrollReportData, AttachPayrollReportError, AttachPayrollReportResponse, DiscardCorrectionData, DiscardCorrectionError, DiscardCorrectionResponse, FinishMatchData, FinishMatchError, FinishMatchResponse, GetTransactionData, GetTransactionError, GetTransactionResponse, ListAccountsData, ListAccountsError, ListAccountsResponse, ListClientsData, ListClientsError, ListClientsResponse, ListConversationsData, ListConversationsError, ListConversationsResponse, ListIncomingMessagesData, ListIncomingMessagesError, ListIncomingMessagesResponse, ListSyncLogsData, ListSyncLogsError, ListSyncLogsResponse, ListTransactionsData, ListTransactionsError, ListTransactionsResponse, MarkConversationReadData, MarkConversationReadError, MarkConversationReadResponse, PullAccountData, PullAccountError, PullAccountResponse, RecheckTransactionData, RecheckTransactionError, RecheckTransactionResponse, ResetDemoData, ResetDemoError, ResetDemoResponse, SaveCorrectionData, SaveCorrectionError, SaveCorrectionResponse, SimulateClientReplyData, SimulateClientReplyError, SimulateClientReplyResponse, UndoTransactionData, UndoTransactionError, UndoTransactionResponse, UpdateTransactionData, UpdateTransactionError, UpdateTransactionResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -188,6 +188,41 @@ export const listIncomingMessagesInfiniteOptions = (options?: Options<ListIncomi
     return opts as Omit<typeof opts, 'initialData'>;
 };
 
+export const listConversationsQueryKey = (options?: Options<ListConversationsData>) => createQueryKey('listConversations', options);
+
+/**
+ * List client conversations across all clients, latest message first
+ */
+export const listConversationsOptions = (options?: Options<ListConversationsData>) => queryOptions<ListConversationsResponse, ListConversationsError, ListConversationsResponse, ReturnType<typeof listConversationsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listConversations({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listConversationsQueryKey(options)
+});
+
+/**
+ * Mark a transaction's client messages as read
+ */
+export const markConversationReadMutation = (options?: Partial<Options<MarkConversationReadData>>): UseMutationOptions<MarkConversationReadResponse, MarkConversationReadError, Options<MarkConversationReadData>> => {
+    const mutationOptions: UseMutationOptions<MarkConversationReadResponse, MarkConversationReadError, Options<MarkConversationReadData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await markConversationRead({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
 export const getTransactionQueryKey = (options: Options<GetTransactionData>) => createQueryKey('getTransaction', options);
 
 /**
@@ -292,12 +327,80 @@ export const recheckTransactionMutation = (options?: Partial<Options<RecheckTran
 };
 
 /**
- * Undo a cleared transaction
+ * Undo a cleared transaction, unless QuickBooks has locked or changed its entry
  */
 export const undoTransactionMutation = (options?: Partial<Options<UndoTransactionData>>): UseMutationOptions<UndoTransactionResponse, UndoTransactionError, Options<UndoTransactionData>> => {
     const mutationOptions: UseMutationOptions<UndoTransactionResponse, UndoTransactionError, Options<UndoTransactionData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await undoTransaction({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Keep the edits made in QuickBooks and copy them to the transaction
+ */
+export const acceptQboVersionMutation = (options?: Partial<Options<AcceptQboVersionData>>): UseMutationOptions<AcceptQboVersionResponse, AcceptQboVersionError, Options<AcceptQboVersionData>> => {
+    const mutationOptions: UseMutationOptions<AcceptQboVersionResponse, AcceptQboVersionError, Options<AcceptQboVersionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await acceptQboVersion({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Discard a drafted correction
+ */
+export const discardCorrectionMutation = (options?: Partial<Options<DiscardCorrectionData>>): UseMutationOptions<DiscardCorrectionResponse, DiscardCorrectionError, Options<DiscardCorrectionData>> => {
+    const mutationOptions: UseMutationOptions<DiscardCorrectionResponse, DiscardCorrectionError, Options<DiscardCorrectionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await discardCorrection({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Draft a correcting entry for a locked transaction; posts nothing
+ */
+export const saveCorrectionMutation = (options?: Partial<Options<SaveCorrectionData>>): UseMutationOptions<SaveCorrectionResponse, SaveCorrectionError, Options<SaveCorrectionData>> => {
+    const mutationOptions: UseMutationOptions<SaveCorrectionResponse, SaveCorrectionError, Options<SaveCorrectionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await saveCorrection({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+/**
+ * Post a drafted correction to QuickBooks
+ */
+export const approveCorrectionMutation = (options?: Partial<Options<ApproveCorrectionData>>): UseMutationOptions<ApproveCorrectionResponse, ApproveCorrectionError, Options<ApproveCorrectionData>> => {
+    const mutationOptions: UseMutationOptions<ApproveCorrectionResponse, ApproveCorrectionError, Options<ApproveCorrectionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await approveCorrection({
                 ...options,
                 ...fnOptions,
                 throwOnError: true

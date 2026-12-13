@@ -265,6 +265,83 @@
         }
       }
     },
+    "/api/conversations": {
+      "get": {
+        "operationId": "listConversations",
+        "summary": "List client conversations across all clients, latest message first",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListConversationsEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transactions/{transactionId}/messages/read": {
+      "post": {
+        "operationId": "markConversationRead",
+        "summary": "Mark a transaction's client messages as read",
+        "parameters": [
+          {
+            "name": "transactionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkConversationReadEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/transactions/{transactionId}": {
       "get": {
         "operationId": "getTransaction",
@@ -662,7 +739,239 @@
     "/api/transactions/{transactionId}/undo": {
       "post": {
         "operationId": "undoTransaction",
-        "summary": "Undo a cleared transaction",
+        "summary": "Undo a cleared transaction, unless QuickBooks has locked or changed its entry",
+        "parameters": [
+          {
+            "name": "transactionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoTransactionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transactions/{transactionId}/accept-qbo-version": {
+      "post": {
+        "operationId": "acceptQboVersion",
+        "summary": "Keep the edits made in QuickBooks and copy them to the transaction",
+        "parameters": [
+          {
+            "name": "transactionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptQboVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptQboVersionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transactions/{transactionId}/correction": {
+      "put": {
+        "operationId": "saveCorrection",
+        "summary": "Draft a correcting entry for a locked transaction; posts nothing",
+        "parameters": [
+          {
+            "name": "transactionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveCorrectionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardCorrection",
+        "summary": "Discard a drafted correction",
         "parameters": [
           {
             "name": "transactionId",
@@ -679,7 +988,65 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UndoTransactionEnvelope"
+                  "$ref": "#/components/schemas/DiscardCorrectionEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiFailure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transactions/{transactionId}/correction/approve": {
+      "post": {
+        "operationId": "approveCorrection",
+        "summary": "Post a drafted correction to QuickBooks",
+        "parameters": [
+          {
+            "name": "transactionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveCorrectionEnvelope"
                 }
               }
             }
@@ -1027,6 +1394,11 @@
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
+              "accountCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
               "incompleteAccountCount": {
                 "type": "integer",
                 "minimum": 0,
@@ -1045,22 +1417,38 @@
               "needsInputCount": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 9007199254740991
+                "maximum": 9007199254740991,
+                "description": "Waiting on the client, or still to be asked"
+              },
+              "waitingCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "The part of needsInputCount already asked"
               },
               "unreadReplyCount": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "correctionDraftCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Corrections waiting for approval"
               }
             },
             "required": [
               "pulledCount",
               "qboForReviewCount",
+              "accountCount",
               "incompleteAccountCount",
               "matchChoiceCount",
               "qboFaultCount",
               "needsInputCount",
-              "unreadReplyCount"
+              "waitingCount",
+              "unreadReplyCount",
+              "correctionDraftCount"
             ],
             "additionalProperties": false
           },
@@ -1283,6 +1671,175 @@
         ],
         "additionalProperties": false
       },
+      "QboChange": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "vendor",
+              "category",
+              "memo",
+              "split_lines"
+            ]
+          },
+          "posted": {
+            "type": "string",
+            "description": "What Aqqrue posted"
+          },
+          "current": {
+            "type": "string",
+            "description": "What QuickBooks has now"
+          }
+        },
+        "required": [
+          "field",
+          "posted",
+          "current"
+        ],
+        "additionalProperties": false
+      },
+      "UndoBlock": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "reconciled"
+              },
+              "statementEndDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              }
+            },
+            "required": [
+              "reason",
+              "statementEndDate"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "period_closed"
+              },
+              "closedThrough": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              }
+            },
+            "required": [
+              "reason",
+              "closedThrough"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "corrected"
+              },
+              "entryId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason",
+              "entryId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "const": "edited_in_qbo"
+              },
+              "syncToken": {
+                "type": "string",
+                "description": "The QuickBooks version these changes were read from"
+              },
+              "editedBy": {
+                "type": "string"
+              },
+              "editedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QboChange"
+                }
+              }
+            },
+            "required": [
+              "reason",
+              "syncToken",
+              "editedBy",
+              "editedAt",
+              "changes"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Correction": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "posted"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+            "description": "Always in an open period"
+          },
+          "fromCategory": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "toCategory": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "qboEntryId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "date",
+          "fromCategory",
+          "toCategory",
+          "memo",
+          "amount",
+          "qboEntryId"
+        ],
+        "additionalProperties": false
+      },
       "Transaction": {
         "type": "object",
         "properties": {
@@ -1434,6 +1991,28 @@
               "string",
               "null"
             ]
+          },
+          "undoBlock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UndoBlock"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last undo stopped. Null until one is tried and stopped"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Correction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A journal entry that moves the amount to another category in an open period"
           }
         },
         "required": [
@@ -1466,7 +2045,9 @@
           "qboEntryId",
           "qboBankRowCleared",
           "qboCheckStatus",
-          "qboSyncNote"
+          "qboSyncNote",
+          "undoBlock",
+          "correction"
         ],
         "additionalProperties": false
       },
@@ -1603,6 +2184,45 @@
         ],
         "additionalProperties": false
       },
+      "UndoRequest": {
+        "type": "object",
+        "properties": {
+          "overwriteSyncToken": {
+            "description": "Undo despite edits made in QuickBooks, but only this version of them",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AcceptQboVersionRequest": {
+        "type": "object",
+        "properties": {
+          "syncToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "syncToken"
+        ],
+        "additionalProperties": false
+      },
+      "CorrectionRequest": {
+        "type": "object",
+        "properties": {
+          "toCategory": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "memo": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "toCategory",
+          "memo"
+        ],
+        "additionalProperties": false
+      },
       "PullResult": {
         "type": "object",
         "properties": {
@@ -1711,31 +2331,139 @@
               "$ref": "#/components/schemas/IncomingMessage"
             },
             "description": "Oldest first"
+          },
+          "typingTransactionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rows whose client is typing a reply now"
           }
         },
         "required": [
           "cursor",
-          "messages"
+          "messages",
+          "typingTransactionIds"
+        ],
+        "additionalProperties": false
+      },
+      "Conversation": {
+        "type": "object",
+        "properties": {
+          "transactionId": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "contactName": {
+            "type": "string"
+          },
+          "merchant": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/Readiness"
+          },
+          "proposedAction": {
+            "$ref": "#/components/schemas/ActionType"
+          },
+          "proposedCategory": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientMessage"
+            },
+            "description": "Oldest first; empty until someone writes"
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Client messages the accountant hasn't opened"
+          }
+        },
+        "required": [
+          "transactionId",
+          "clientId",
+          "clientName",
+          "contactName",
+          "merchant",
+          "amount",
+          "date",
+          "readiness",
+          "proposedAction",
+          "proposedCategory",
+          "messages",
+          "unreadCount"
         ],
         "additionalProperties": false
       },
       "UndoResult": {
         "type": "object",
         "properties": {
-          "transaction": {
-            "$ref": "#/components/schemas/Transaction"
-          },
-          "effect": {
+          "outcome": {
             "type": "string",
             "enum": [
-              "entry_voided",
-              "match_removed"
+              "undone",
+              "blocked",
+              "edited_in_qbo"
             ]
+          },
+          "effect": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "entry_voided",
+                  "match_removed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless undone"
+          },
+          "transaction": {
+            "description": "`undoBlock` holds the reason when it wasn't undone",
+            "$ref": "#/components/schemas/Transaction"
           }
         },
         "required": [
-          "transaction",
-          "effect"
+          "outcome",
+          "effect",
+          "transaction"
+        ],
+        "additionalProperties": false
+      },
+      "AcceptQboVersionResult": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "False if QuickBooks changed again; `undoBlock` is refreshed"
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/Transaction"
+          }
+        },
+        "required": [
+          "accepted",
+          "transaction"
         ],
         "additionalProperties": false
       },
@@ -2005,6 +2733,59 @@
         ],
         "additionalProperties": false
       },
+      "ListConversationsEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            }
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "MarkConversationReadEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Conversation"
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
       "GetTransactionEnvelope": {
         "type": "object",
         "properties": {
@@ -2164,6 +2945,106 @@
           },
           "data": {
             "$ref": "#/components/schemas/UndoResult"
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "AcceptQboVersionEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/AcceptQboVersionResult"
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "SaveCorrectionEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Transaction"
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "DiscardCorrectionEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Transaction"
+          },
+          "error": {
+            "type": "null"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "error",
+          "requestId"
+        ],
+        "additionalProperties": false
+      },
+      "ApproveCorrectionEnvelope": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "const": true
+          },
+          "data": {
+            "$ref": "#/components/schemas/Transaction"
           },
           "error": {
             "type": "null"

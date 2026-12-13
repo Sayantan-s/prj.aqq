@@ -31,6 +31,7 @@ export const READINESS = [
 ] as const;
 
 export const QBO_CHECK_STATUSES = ["unconfirmed_timeout", "match_failed", "verified"] as const;
+export const QBO_ENTRY_FIELDS = ["vendor", "category", "memo", "split_lines"] as const;
 export const LOG_ACTORS = ["aqqrue_sync", "accountant", "qbo_api", "fault"] as const;
 
 export const ERROR_STATUS = {
