@@ -1,21 +1,12 @@
-import type { AccountId, BankAccount, BankTransaction, ClientProfile, SyncEventLog } from "./types";
+import type {
+  AccountId,
+  BankAccount,
+  BankTransaction,
+  ClientProfile,
+  SyncEventLog,
+} from "@/lib/types";
 
-export const CATEGORY_OPTIONS = [
-  "Software Expense",
-  "Office Supplies",
-  "Travel & Meals",
-  "Cloud Infrastructure",
-  "Telecom & Internet",
-  "Cost of Goods Sold",
-  "Equipment Rental",
-  "Utilities",
-  "Owner Draw (Personal)",
-  "Payroll: Wages & Salaries",
-  "Payroll: Employer Taxes",
-  "Payroll: Benefits & 401(k)",
-  "Professional Services",
-  "Uncategorized Expense",
-] as const;
+export { CATEGORIES as CATEGORY_OPTIONS } from "@/lib/bank-feed/constants";
 
 export const CLIENT_PROFILES: ClientProfile[] = [
   {
