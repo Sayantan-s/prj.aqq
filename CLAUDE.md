@@ -35,7 +35,7 @@ Full design: `.docs/API_LLD.md`. The UI runs on it; nothing in the browser holds
 
 - `src/lib/bank-feed/contracts.ts` and `operations.ts` (Zod) are the single source. Routes in `src/app/api` bind to them through `handleApi` (`src/server/http.ts`), which validates both directions and builds the `{ success, data, error, requestId }` envelope.
 - `yarn codegen` generates `src/lib/api/openapi.json` and `src/lib/api/generated/`. Never edit those. `/docs` renders the spec with Scalar. App code imports from `@/lib/api`.
-- Business rules live in `src/server/bank-feed/service.ts`. State is one JSON file, `.data/bank-feed.json`, reached only through `store.ts`, whose writes are serialized within a single process. State survives reloads and restarts; `curl -X POST localhost:3000/api/demo/reset` restores it. After changing the stored shape or the seed, bump `SCHEMA_VERSION` in `seed.ts`, which reseeds everyone's file.
+- Business rules live in `src/server/bank-feed/service.ts`. State is one JSON file, `.data/bank-feed.json`, reached only through `store.ts`, whose writes are serialized within a single process. On Vercel it goes in the temp folder instead, because the project folder is read-only: each instance has its own copy and loses it when it stops. Locally, state survives reloads and restarts; `curl -X POST localhost:3000/api/demo/reset` restores it. After changing the stored shape or the seed, bump `SCHEMA_VERSION` in `seed.ts`, which reseeds everyone's file.
 - Client replies arrive by themselves a few seconds after a question. There is no timer: they are stored with a due time and delivered by the next read. `useIncomingMessages` polls for them and reports who is typing.
 
 ## Architecture

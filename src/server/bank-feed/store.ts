@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { ApiException } from "../errors";
 import { buildSeed, type DemoState, SCHEMA_VERSION } from "./seed";
@@ -11,8 +12,15 @@ export interface BankFeedStore {
   reset(): Promise<DemoState>;
 }
 
+/**
+ * Vercel's project folder is read-only, so the file goes in the temp folder there. Each server
+ * instance has its own and loses it when it stops, so a hosted demo can go back to the seed.
+ */
+const stateFolder = () =>
+  process.env.VERCEL ? tmpdir() : path.join(/* turbopackIgnore: true */ process.cwd(), ".data");
+
 const statePath = () =>
-  process.env.BANK_FEED_STATE_FILE ?? path.join(process.cwd(), ".data", "bank-feed.json");
+  process.env.BANK_FEED_STATE_FILE ?? path.join(stateFolder(), "bank-feed.json");
 
 // On globalThis because route handlers are bundled separately and reloaded in dev.
 const shared = globalThis as typeof globalThis & { bankFeedWrites?: Promise<unknown> };
