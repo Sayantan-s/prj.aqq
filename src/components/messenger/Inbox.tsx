@@ -11,18 +11,34 @@ import { cn } from "@/lib/utils";
 import { MessageSender, Readiness } from "@/lib/bank-feed/enums";
 import { InboxSkeleton } from "./skeletons";
 
-const FILTERS = {
-  all: { label: "All", empty: "Ask a client about a row and the chat will show up here." },
-  unread: { label: "Unread", empty: "You're all caught up." },
-  waiting: { label: "Waiting", empty: "No clients owe you an answer." },
-};
-type Filter = keyof typeof FILTERS;
+const InboxFilter = { All: "all", Unread: "unread", Waiting: "waiting" } as const;
+type InboxFilter = (typeof InboxFilter)[keyof typeof InboxFilter];
 
-const matches = (conversation: Conversation, filter: Filter) =>
-  filter === "all" ||
-  (filter === "unread"
-    ? conversation.unreadCount > 0
-    : conversation.readiness === Readiness.WaitingOnClient);
+const FILTERS: {
+  id: InboxFilter;
+  label: string;
+  empty: string;
+  includes: (conversation: Conversation) => boolean;
+}[] = [
+  {
+    id: InboxFilter.All,
+    label: "All",
+    empty: "Ask a client about a row and the chat will show up here.",
+    includes: () => true,
+  },
+  {
+    id: InboxFilter.Unread,
+    label: "Unread",
+    empty: "You're all caught up.",
+    includes: ({ unreadCount }) => unreadCount > 0,
+  },
+  {
+    id: InboxFilter.Waiting,
+    label: "Waiting",
+    empty: "No clients owe you an answer.",
+    includes: ({ readiness }) => readiness === Readiness.WaitingOnClient,
+  },
+];
 
 interface InboxProps {
   conversations: Conversation[] | undefined;
@@ -33,26 +49,27 @@ interface InboxProps {
 }
 
 export function Inbox({ conversations, failed, typingIds, onRetry, onOpen }: InboxProps) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const visible = conversations?.filter((c) => matches(c, filter));
+  const [filter, setFilter] = useState<InboxFilter>(InboxFilter.All);
+  const { empty, includes } = FILTERS.find(({ id }) => id === filter) ?? FILTERS[0];
+  const visible = conversations?.filter(includes);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 gap-1.5 border-b border-border px-4 pb-3">
-        {(Object.keys(FILTERS) as Filter[]).map((key) => (
+        {FILTERS.map(({ id, label }) => (
           <button
-            key={key}
+            key={id}
             type="button"
-            aria-pressed={filter === key}
-            onClick={() => setFilter(key)}
+            aria-pressed={filter === id}
+            onClick={() => setFilter(id)}
             className={cn(
               "h-7 press rounded-full border px-3 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              filter === key
+              filter === id
                 ? "border-foreground bg-foreground text-background"
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            {FILTERS[key].label}
+            {label}
           </button>
         ))}
       </div>
@@ -71,9 +88,7 @@ export function Inbox({ conversations, failed, typingIds, onRetry, onOpen }: Inb
       ) : visible.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-8 text-center">
           <MessageSquare className="size-5 text-muted-foreground" />
-          <p className="max-w-52 text-xs leading-relaxed text-muted-foreground">
-            {FILTERS[filter].empty}
-          </p>
+          <p className="max-w-52 text-xs leading-relaxed text-muted-foreground">{empty}</p>
         </div>
       ) : (
         <ul className="min-h-0 flex-1 divide-y divide-border/70 overflow-y-auto overscroll-contain">

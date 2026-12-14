@@ -35,31 +35,42 @@ Full design: `.docs/API_LLD.md`. The UI runs on it; nothing in the browser holds
 
 - `src/lib/bank-feed/contracts.ts` and `operations.ts` (Zod) are the single source. Routes in `src/app/api` bind to them through `handleApi` (`src/server/http.ts`), which validates both directions and builds the `{ success, data, error, requestId }` envelope.
 - `yarn codegen` generates `src/lib/api/openapi.json` and `src/lib/api/generated/`. Never edit those. `/docs` renders the spec with Scalar. App code imports from `@/lib/api`.
-- Business rules live in `src/server/bank-feed/service.ts`. State is one JSON file, `.data/bank-feed.json`, reached only through `store.ts`, whose writes are serialized within a single process. On Vercel it goes in the temp folder instead, because the project folder is read-only: each instance has its own copy and loses it when it stops. Locally, state survives reloads and restarts; `curl -X POST localhost:3000/api/demo/reset` restores it. After changing the stored shape or the seed, bump `SCHEMA_VERSION` in `seed.ts`, which reseeds everyone's file.
+- Business rules live in `src/server/bank-feed/`, one module per kind of action (`review`, `approval`, `recovery`, `undo`, `corrections`, `pull`, `messages`); `queries.ts` holds the reads and `guards.ts` the shared checks. State is one JSON file, `.data/bank-feed.json`, reached only through `store.ts`, whose writes are serialized within a single process. On Vercel it goes in the temp folder instead, because the project folder is read-only: each instance has its own copy and loses it when it stops. Locally, state survives reloads and restarts; `curl -X POST localhost:3000/api/demo/reset` restores it. After changing the stored shape or the seed, bump `SCHEMA_VERSION` in `state.ts`, which reseeds everyone's file.
 - Client replies arrive by themselves a few seconds after a question. There is no timer: they are stored with a due time and delivered by the next read. `useIncomingMessages` polls for them and reports who is typing.
+
+## Conventions
+
+- Fixed values are constant objects with a type of the same name in `src/lib/bank-feed/enums.ts` (`Readiness.Ready`, not `"ready"`). TypeScript `enum` is not used. Values only one screen knows stay beside it (`TableTab`, `KanbanColumnId`, `InboxFilter`).
+- What a row or account *is* gets asked through `row-rules.ts` and `account.ts` (`isCleared`, `canApprove`, `isIncomplete`), and dollars are formatted by `money.ts`. These live in `src/lib/bank-feed/` so the server, the feed and the messenger can share them.
+- Components and functions stay under 120 lines. Component files are PascalCase, everything else kebab-case.
+- `src/components/bank-feed/` has one folder per feature: `workspace`, `data`, `accounts`, `kanban`, `table`, `inspector`, `undo`, `sync-log`, `confirm`. Anything the messenger needs too goes in `src/components/shared/`.
 
 ## Architecture
 
-**State.** `src/app/page.tsx` renders `BankFeedWorkspace`, which reads the active client through `use-bank-feed.ts` and owns every action. The views (`AccountStrip`, `KanbanBoard`, `FeedTable`, `InspectorDrawer`, `SyncLogDrawer`) take data and callbacks as props and keep only local UI state. `FeedRow` (`types.ts`) is an API transaction plus what the screen needs. Edits go through `use-row-edits.ts`, which shows them at once and saves one `PATCH` at a time per row; wait for it before approving. Every finished mutation refetches all queries.
+**State.** `src/app/page.tsx` renders `workspace/BankFeedWorkspace`. Its state is in `use-workspace.ts`, which reads the active client through `data/use-bank-feed.ts`. The views (`AccountStrip`, `KanbanBoard`, `FeedTable`, `InspectorDrawer`, `SyncLogDrawer`) take data as props and keep only local UI state.
 
-**Place.** Only the client, view and account are remembered. They live in the URL, not in `useState`: read `place` and change it with `go` (`use-place.ts`). `src/proxy.ts` redirects the bare address to the last place, kept in a cookie. The open row, chat, sync log, table tab and search are ordinary state in `BankFeedWorkspace` and start fresh on every visit.
+**Actions.** Anything that changes a row or an account is read with `useBankFeedActions()` (`bank-feed-actions.tsx`) instead of being passed down. `workspace/use-feed-actions.ts` implements the actions and reports results with the toasts in `toasts.ts`.
 
-**Confirmations.** Inside a Kanban column, and for the bulk approval above the board, anything that saves to the server asks first through `ConfirmAction.tsx`, which shows what will happen and stays open if it fails. Opening the drawer, a chat or the table does not ask.
+**Rows.** `FeedRow` (`src/lib/bank-feed/feed-row.ts`) is an API transaction plus what the screen needs. Edits go through `use-row-edits.ts`, which shows them at once and saves one `PATCH` at a time per row; wait for it before approving. Every finished mutation refetches all queries.
+
+**Place.** Only the client, view and account are remembered. They live in the URL, not in `useState`: read `place` and change it with `navigate` (`data/use-place.ts`). `src/proxy.ts` redirects the bare address to the last place, kept in a cookie. The open row, chat, sync log, table tab and search are ordinary state in `use-workspace.ts` and start fresh on every visit.
+
+**Confirmations.** Inside a Kanban column, and for the bulk approval above the board, anything that saves to the server asks first: call `askToConfirm` (`useKanban()`) with one of the questions in `confirm/confirmations.ts`. The dialog (`ConfirmAction.tsx`) shows what will happen and stays open if it fails. Opening the drawer, a chat or the table does not ask.
 
 **Messenger** (`src/components/messenger/`) is a floating inbox across all clients. One conversation is one transaction's thread. It is built from beUI's message components in `src/components/agents/`.
 
-**Loading.** Skeletons (`skeletons.tsx` next to each feature, built from `Skeleton.tsx`) must match the loaded size exactly and use the client's `stats` for how many to draw. Labels and counts that change have fixed widths, the account strip's header row always renders, and a recovered account keeps its place until the client changes. Keep it that way: content that resizes moves buttons under the pointer.
+**Loading.** Skeletons (in each feature's folder, built from `src/components/shared/Skeleton.tsx`) must match the loaded size exactly and use the client's `stats` for how many to draw. Labels and counts that change have fixed widths, the account strip's header row always renders, and a recovered account keeps its place until the client changes. Keep it that way: content that resizes moves buttons under the pointer.
 
-**`readiness` is the state machine.** `readiness` (`src/lib/bank-feed/contracts.ts`) decides where a row appears and what can be done to it; `aiConfidence` is separate and display-only. The main path is:
+**`readiness` is the state machine.** `readiness` (`Readiness` in `enums.ts`, plus the browser-only `InFlightStatus`) decides where a row appears and what can be done to it; `aiConfidence` is separate and display-only. The main path is:
 
-- `needs_choice`, `missing_document` or `waiting_on_client` → `client_replied` lead to `ready`, or are approved directly once complete (`canApproveNow` in `InspectorDrawer`)
+- `needs_choice`, `missing_document` or `waiting_on_client` → `client_replied` lead to `ready`, or are approved directly once complete (`canApprove` in `row-rules.ts`)
 - approval → `syncing_to_qbo` → `cleared_in_qbo`, or `partial_qbo_match_pending` when the row has `faultTriggerOnApprove`
 - a partial row recovers through "finish matching" or, when `qboCheckStatus` is `unconfirmed_timeout`, "re-check"; both reuse the existing `qboEntryId`
-- undo → `undoing_qbo` → `ready`, or back to `cleared_in_qbo` with `undoBlock` set when QuickBooks has locked or changed the entry (`findUndoBlock` in `service.ts`, `UndoPanel.tsx`)
+- undo → `undoing_qbo` → `ready`, or back to `cleared_in_qbo` with `undoBlock` set when QuickBooks has locked or changed the entry (`findUndoBlock` in `src/server/bank-feed/undo.ts`, `undo/UndoPanel.tsx`)
 
-Each view groups rows by `readiness` independently, so adding or changing a state means updating the Kanban columns, the `FeedTable` tabs and `renderReadinessPill`, the `InspectorDrawer` sections, the client-switcher priorities in `BankFeedWorkspace`, and the counts in `service.ts`.
+Each view groups rows by `readiness` independently, so adding or changing a state means updating `row-rules.ts`, the Kanban's `group-rows.ts`, the table's `table-tabs.ts` and `ReadinessPill`, the `InspectorDrawer` sections, the client switcher's `client-commands.tsx`, the chat's `conversation.ts`, and the counts in the server's `queries.ts`.
 
-**Seed data** (`src/server/bank-feed/seed-data.ts`, typed by `seed-types.ts`) is assembled, not listed. `ACCOUNT_BLUEPRINTS` sets each account's QuickBooks and pulled counts, `EXPLICIT_TRANSACTIONS` holds the scenario rows, and generated routine rows fill each account up to its `pulledCount`. `MISSING_SYNC_ROWS`, keyed `clientId:accountId`, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components and tests, so search before renaming one.
+**Seed data** (`src/server/bank-feed/seed/`, one file per client in `clients/`, typed by `types.ts`) is assembled, not listed. `accounts` sets each account's QuickBooks and pulled counts, `scenarios` holds the rows that tell a story, and generated routine rows fill each account up to its `pulledCount`. `missingRows`, keyed by account id, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components and tests, so search before renaming one.
 
 **UI primitives** in `src/components/motion/` are beUI source installed through the `@beui` registry in `components.json`, along with `src/lib/hooks/`, `src/lib/sounds/` and helpers such as `layers.ts` and `ease.ts`. Reuse these before writing new controls, and check for local changes before reinstalling one, since that overwrites the file. Already changed locally: `command-palette.tsx` (`loading`), `radio.tsx` (`label` and `description` take any content) and `table/` (`skeleton` per column).
 

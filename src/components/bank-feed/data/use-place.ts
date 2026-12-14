@@ -17,8 +17,8 @@ function rememberPlace(place: Place) {
 }
 
 /**
- * Where the accountant is, kept in step with the URL and the last-place cookie. `navigate` changes part
- * of it. A different client or view adds a step for the Back button; a different account, or
+ * Where the accountant is, kept in step with the URL and the last-place cookie. `navigate` changes
+ * part of it. A different client or view adds a step for the Back button; a different account, or
  * `replace`, updates the current step.
  */
 export function usePlace(initial: Place) {

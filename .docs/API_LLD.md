@@ -50,9 +50,9 @@ Browser ──fetch──▶ src/app/api/**/route.ts      parse, validate, map e
                           │
                           ▼
                    src/server/bank-feed/
-                     service.ts                 business rules and transitions
+                     approval.ts, undo.ts, …    business rules and transitions
                      store.ts                   read / update / reset
-                     seed.ts, scripts.ts        literals
+                     seed/, demo-script.ts      literals
                           │
                           ▼
                    .data/bank-feed.json         git-ignored
@@ -60,58 +60,46 @@ Browser ──fetch──▶ src/app/api/**/route.ts      parse, validate, map e
 
 | File | Responsibility |
 | :--- | :--- |
-| `src/lib/bank-feed/constants.ts` | Shared literals, and the union types derived from them |
+| `src/lib/bank-feed/enums.ts` | Shared literals as constant objects, and the union types derived from them |
 | `src/lib/bank-feed/contracts.ts` | Request and response schemas and types |
 | `src/lib/bank-feed/operations.ts` | Every endpoint: method, path, inputs, output and failure statuses |
 | `src/lib/api/` | Generated client and TanStack Query options ([section 6](#type-safety-and-codegen)) |
-| `src/server/bank-feed/seed-data.ts` | Account blueprints, scenario rows, routine templates, missing rows (moved from `mock-data.ts`) |
-| `src/server/bank-feed/seed-types.ts` | Types of the raw seed; the UI's types come from the generated client |
-| `src/server/bank-feed/seed.ts` | `buildSeed(now)`: converts the raw seed to the stored shape |
-| `src/server/bank-feed/scripts.ts` | Scripted client replies, payroll ratios, simulated latencies |
+| `src/server/bank-feed/seed/clients/` | One file per client: accounts, scenario rows, routine templates, missing rows (moved from `mock-data.ts`) |
+| `src/server/bank-feed/seed/types.ts` | Types of the raw seed; the UI's types come from the generated client |
+| `src/server/bank-feed/seed/build-seed.ts` | `buildSeed(now)`: converts the raw seed to the stored shape |
+| `src/server/bank-feed/demo-script.ts` | Scripted client replies, payroll ratios, simulated latencies |
+| `src/server/bank-feed/state.ts` | Types of the stored state, and `SCHEMA_VERSION` |
 | `src/server/bank-feed/store.ts` | The only code that touches the JSON file |
-| `src/server/bank-feed/service.ts` | One function per operation; knows nothing about HTTP |
+| `src/server/bank-feed/{queries,review,approval,recovery,undo,corrections,pull,messages,demo}.ts` | One function per operation; they know nothing about HTTP |
 | `src/server/http.ts` | `handleApi`: response envelope, `requestId` and error mapping |
-| `src/app/api/**/route.ts` | Thin handlers that call the service |
+| `src/app/api/**/route.ts` | Thin handlers that call those functions |
 
 Handlers use Next.js 16 conventions: `ctx: RouteContext<"/api/...">`, with `params` awaited. `cacheComponents` is on, so a `GET` handler that touches no request-time data is prerendered at build. Every handler therefore runs through `handleApi`, which calls `await connection()` first, and none use `"use cache"`.
 
 ## 4. Literals
 
-These stay in code as `as const` arrays, so runtime values and types cannot drift apart:
+These stay in code as `as const` objects, so runtime values and types cannot drift apart. Each type has the same name as its object:
 
 ```ts
-export const CATEGORIES = [
-  "Software Expense",
-  "Office Supplies",
-  "Travel & Meals",
-  "Cloud Infrastructure",
-  "Telecom & Internet",
-  "Cost of Goods Sold",
-  "Equipment Rental",
-  "Utilities",
-  "Owner Draw (Personal)",
-  "Payroll: Wages & Salaries",
-  "Payroll: Employer Taxes",
-  "Payroll: Benefits & 401(k)",
-  "Professional Services",
-  "Uncategorized Expense",
-] as const;
-export type Category = (typeof CATEGORIES)[number];
+export const Category = {
+  SoftwareExpense: "Software Expense",
+  // …12 more
+  Uncategorized: "Uncategorized Expense",
+} as const;
+export type Category = ValueOf<typeof Category>;
 
-export const ACTION_TYPES = ["categorize", "match", "split"] as const;
-export const ACCOUNT_TYPES = ["checking", "credit_card"] as const;
-export const SYNC_STATUSES = ["synced", "incomplete_pull", "no_new_rows"] as const;
-export const READINESS = [
-  "ready",
-  "needs_choice",
-  "missing_document",
-  "waiting_on_client",
-  "client_replied",
-  "partial_qbo_match_pending",
-  "cleared_in_qbo",
-] as const;
-export const QBO_CHECK_STATUSES = ["unconfirmed_timeout", "match_failed", "verified"] as const;
-export const LOG_ACTORS = ["aqqrue_sync", "accountant", "qbo_api", "fault"] as const;
+export const Readiness = {
+  Ready: "ready",
+  NeedsChoice: "needs_choice",
+  MissingDocument: "missing_document",
+  WaitingOnClient: "waiting_on_client",
+  ClientReplied: "client_replied",
+  MatchPending: "partial_qbo_match_pending",
+  Cleared: "cleared_in_qbo",
+} as const;
+export type Readiness = ValueOf<typeof Readiness>;
+
+// Also ActionType, AccountType, SyncStatus, QboCheckStatus, LogActor, ErrorCode and others
 ```
 
 Categories have no endpoint. They never change, and the inspector can import them directly.
@@ -125,7 +113,7 @@ Server-only literals:
 | Payroll split | Wages 70.34%, taxes 21.38%, benefits take the remainder so the lines always add up |
 | Payroll file name | Chosen by provider: Rippling, ADP, otherwise Gusto |
 | Client replies | Keyed by transaction id, with one default reply |
-| Latency (ms) | `LATENCY_MS` in `scripts.ts` |
+| Latency (ms) | `LATENCY_MS` in `demo-script.ts` |
 
 ## 5. Stored state
 
@@ -765,9 +753,10 @@ Where this design deliberately differs from the original browser-only prototype:
 
 | File in `src/components/bank-feed/` | Does |
 | :--- | :--- |
-| `use-bank-feed.ts` | Reads endpoints 1–4 for the active client, in parallel |
-| `use-row-edits.ts` | Shows edits at once and saves them with endpoint 6 |
-| `BankFeedWorkspace.tsx` | Runs the actions (endpoints 7–13) and the toasts |
+| `data/use-bank-feed.ts` | Reads endpoints 1–4 for the active client, in parallel |
+| `data/use-row-edits.ts` | Shows edits at once and saves them with endpoint 6 |
+| `data/use-row-actions.ts` | Runs the actions on a single row |
+| `workspace/use-feed-actions.ts` | What the screens call: runs the actions (endpoints 7–13) and shows the toasts |
 
 `src/components/messenger/` uses endpoints 12, 17 and 18, and `useIncomingMessages` for replies and typing.
 
