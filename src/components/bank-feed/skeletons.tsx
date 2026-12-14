@@ -1,6 +1,6 @@
 import type { ClientSummary } from "@/lib/api";
 import { KanbanColumn } from "./KanbanBoard";
-import { SkeletonBlock, SkeletonRegion, SkeletonText } from "./Skeleton";
+import { SkeletonBlock, SkeletonRegion, SkeletonText } from "@/components/shared/Skeleton";
 
 /** Placeholder rows. Their only identity is their position. */
 const times = (count: number) => Array.from({ length: count }, (_, index) => index);

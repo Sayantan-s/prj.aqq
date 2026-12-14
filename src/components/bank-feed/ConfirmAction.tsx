@@ -6,8 +6,9 @@ import { Button } from "@/components/motion/button/base";
 import { StatefulButton } from "@/components/motion/button/stateful";
 import { MorphingModal } from "@/components/motion/morphing-modal";
 import type { Account } from "@/lib/api";
-import { formatMoney, formatSignedMoney } from "./format";
-import type { FeedRow } from "./types";
+import { ActionType } from "@/lib/bank-feed/enums";
+import { formatMoney, formatSignedMoney } from "@/lib/bank-feed/money";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 
 /** What the accountant is asked before something is saved, as it stood when they asked for it. */
 export interface Confirmation {
@@ -117,13 +118,17 @@ export function confirmPull(account: Account, run: Run): Confirmation {
   };
 }
 
-export function confirmFinishMatch(tx: FeedRow, accountLabel: string, run: Run): Confirmation {
+export function confirmFinishMatch(
+  transaction: FeedRow,
+  accountLabel: string,
+  run: Run,
+): Confirmation {
   return {
-    id: `finish-${tx.id}`,
-    title: `Finish matching ${tx.cleanMerchant}?`,
+    id: `finish-${transaction.id}`,
+    title: `Finish matching ${transaction.cleanMerchant}?`,
     facts: [
-      { label: "Bank row", value: `${accountLabel} · ${formatSignedMoney(tx.amount)}` },
-      { label: "QuickBooks entry", value: tx.qboEntryId ?? "Unknown" },
+      { label: "Bank row", value: `${accountLabel} · ${formatSignedMoney(transaction.amount)}` },
+      { label: "QuickBooks entry", value: transaction.qboEntryId ?? "Unknown" },
     ],
     effect:
       "Links the bank row to the entry already in QuickBooks and moves it to Categorized. No new entry is created.",
@@ -133,13 +138,13 @@ export function confirmFinishMatch(tx: FeedRow, accountLabel: string, run: Run):
   };
 }
 
-export function confirmRecheck(tx: FeedRow, accountLabel: string, run: Run): Confirmation {
+export function confirmRecheck(transaction: FeedRow, accountLabel: string, run: Run): Confirmation {
   return {
-    id: `recheck-${tx.id}`,
-    title: `Re-check ${tx.cleanMerchant} in QuickBooks?`,
+    id: `recheck-${transaction.id}`,
+    title: `Re-check ${transaction.cleanMerchant} in QuickBooks?`,
     facts: [
-      { label: "Bank row", value: `${accountLabel} · ${formatSignedMoney(tx.amount)}` },
-      { label: "QuickBooks entry", value: tx.qboEntryId ?? "Unknown" },
+      { label: "Bank row", value: `${accountLabel} · ${formatSignedMoney(transaction.amount)}` },
+      { label: "QuickBooks entry", value: transaction.qboEntryId ?? "Unknown" },
     ],
     effect:
       "Checks whether this entry reached Categorized and updates the row here. Nothing is posted again.",
@@ -149,18 +154,18 @@ export function confirmRecheck(tx: FeedRow, accountLabel: string, run: Run): Con
   };
 }
 
-export function confirmApprove(tx: FeedRow, accountLabel: string, run: Run): Confirmation {
+export function confirmApprove(transaction: FeedRow, accountLabel: string, run: Run): Confirmation {
   const bankRow = {
     label: "Bank row",
-    value: `${accountLabel} · ${formatSignedMoney(tx.amount)}`,
+    value: `${accountLabel} · ${formatSignedMoney(transaction.amount)}`,
   };
-  const common = { id: `approve-${tx.id}`, busyLabel: "Posting", run };
+  const common = { id: `approve-${transaction.id}`, busyLabel: "Posting", run };
 
-  if (tx.proposedAction === "match") {
-    const entry = tx.matchCandidates.find((c) => c.id === tx.selectedMatchId);
+  if (transaction.proposedAction === ActionType.Match) {
+    const entry = transaction.matchCandidates.find((c) => c.id === transaction.selectedMatchId);
     return {
       ...common,
-      title: `Match ${tx.cleanMerchant} to ${entry?.qboRef ?? "this entry"}?`,
+      title: `Match ${transaction.cleanMerchant} to ${entry?.qboRef ?? "this entry"}?`,
       facts: [
         bankRow,
         ...(entry
@@ -180,13 +185,13 @@ export function confirmApprove(tx: FeedRow, accountLabel: string, run: Run): Con
     };
   }
 
-  if (tx.proposedAction === "split") {
+  if (transaction.proposedAction === ActionType.Split) {
     return {
       ...common,
-      title: `Post ${tx.cleanMerchant} as a ${tx.splitLines.length}-line split?`,
+      title: `Post ${transaction.cleanMerchant} as a ${transaction.splitLines.length}-line split?`,
       facts: [
         bankRow,
-        ...tx.splitLines.map((line, i) => ({
+        ...transaction.splitLines.map((line, i) => ({
           label: `${i + 1}. ${line.category}`,
           value: `$${formatMoney(line.amount)}`,
         })),
@@ -199,14 +204,14 @@ export function confirmApprove(tx: FeedRow, accountLabel: string, run: Run): Con
 
   return {
     ...common,
-    title: `Post ${tx.cleanMerchant} to QuickBooks?`,
+    title: `Post ${transaction.cleanMerchant} to QuickBooks?`,
     facts: [
       bankRow,
-      { label: "Category", value: tx.proposedCategory },
-      { label: "Vendor", value: tx.vendorName || "None" },
-      ...(tx.memo ? [{ label: "Memo", value: tx.memo }] : []),
+      { label: "Category", value: transaction.proposedCategory },
+      { label: "Vendor", value: transaction.vendorName || "None" },
+      ...(transaction.memo ? [{ label: "Memo", value: transaction.memo }] : []),
     ],
-    warning: tx.proposedCategory.startsWith("Uncategorized")
+    warning: transaction.proposedCategory.startsWith("Uncategorized")
       ? "No category has been chosen yet. Cancel and open the drawer to pick one."
       : undefined,
     effect:
@@ -215,25 +220,29 @@ export function confirmApprove(tx: FeedRow, accountLabel: string, run: Run): Con
   };
 }
 
-export function confirmApproveBatch(txs: FeedRow[], run: Run): Confirmation {
-  const matched = txs.filter((tx) => tx.proposedAction === "match").length;
-  const created = txs.length - matched;
-  const uncategorized = txs.filter(
-    (tx) => tx.proposedAction === "categorize" && tx.proposedCategory.startsWith("Uncategorized"),
+export function confirmApproveBatch(transactions: FeedRow[], run: Run): Confirmation {
+  const matched = transactions.filter(
+    (transaction) => transaction.proposedAction === ActionType.Match,
+  ).length;
+  const created = transactions.length - matched;
+  const uncategorized = transactions.filter(
+    (transaction) =>
+      transaction.proposedAction === ActionType.Categorize &&
+      transaction.proposedCategory.startsWith("Uncategorized"),
   ).length;
 
   const groups = new Map<string, { count: number; total: number }>();
-  for (const tx of txs) {
+  for (const transaction of transactions) {
     const name =
-      tx.proposedAction === "match"
+      transaction.proposedAction === ActionType.Match
         ? "Matched to existing entries"
-        : tx.proposedAction === "split"
+        : transaction.proposedAction === ActionType.Split
           ? "Split entries"
-          : tx.proposedCategory;
+          : transaction.proposedCategory;
     const group = groups.get(name) ?? { count: 0, total: 0 };
     groups.set(name, {
       count: group.count + 1,
-      total: group.total + Math.abs(tx.amount),
+      total: group.total + Math.abs(transaction.amount),
     });
   }
   const summary = (count: number, total: number) =>
@@ -241,18 +250,18 @@ export function confirmApproveBatch(txs: FeedRow[], run: Run): Confirmation {
 
   return {
     id: "approve-batch",
-    title: `Approve ${countOf(txs.length, "row")} and post to QuickBooks?`,
+    title: `Approve ${countOf(transactions.length, "row")} and post to QuickBooks?`,
     facts: [
       {
         label: "Total",
         value: summary(
-          txs.length,
-          txs.reduce((sum, tx) => sum + Math.abs(tx.amount), 0),
+          transactions.length,
+          transactions.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0),
         ),
       },
       {
         label: "Lowest AI confidence",
-        value: `${Math.min(...txs.map((tx) => tx.aiConfidence))}%`,
+        value: `${Math.min(...transactions.map((transaction) => transaction.aiConfidence))}%`,
       },
       ...[...groups]
         .toSorted(([, a], [, b]) => b.total - a.total)
@@ -269,7 +278,7 @@ export function confirmApproveBatch(txs: FeedRow[], run: Run): Confirmation {
     ]
       .filter(Boolean)
       .join(" "),
-    confirmLabel: `Approve ${txs.length}`,
+    confirmLabel: `Approve ${transactions.length}`,
     busyLabel: "Posting",
     run,
   };

@@ -6,9 +6,10 @@ import {
   type Transaction,
   transactionSchema,
 } from "@/lib/bank-feed/contracts";
-import type { BankTransaction } from "./seed-types";
+import { Readiness } from "@/lib/bank-feed/enums";
+import type { InjectedFault, SeedTransaction } from "./seed-types";
 import {
-  INITIAL_ACCOUNTS,
+  ACCOUNT_BLUEPRINTS,
   INITIAL_SYNC_LOGS,
   INITIAL_TRANSACTIONS,
   MISSING_SYNC_ROWS,
@@ -38,7 +39,7 @@ export interface QboEntry {
 
 /** A transaction plus the demo's scripting, which must never reach the client. */
 export interface StoredTransaction extends Transaction {
-  faultTriggerOnApprove: "partial_match_fail" | null;
+  faultTriggerOnApprove: InjectedFault | null;
   pendingReply: PendingReply | null;
   /** Client messages the accountant hasn't opened. */
   unreadReplies: number;
@@ -48,13 +49,13 @@ export interface StoredTransaction extends Transaction {
 }
 
 /** The entry QuickBooks holds right after Aqqrue posts the row. */
-export function newQboEntry(tx: Transaction, at: string): QboEntry {
+export function newQboEntry(transaction: Transaction, at: string): QboEntry {
   return {
     syncToken: "0",
-    vendor: tx.vendorName,
-    category: tx.proposedCategory,
-    memo: tx.memo,
-    splitLines: structuredClone(tx.splitLines),
+    vendor: transaction.vendorName,
+    category: transaction.proposedCategory,
+    memo: transaction.memo,
+    splitLines: structuredClone(transaction.splitLines),
     editedBy: "Aqqrue",
     editedAt: at,
     reconciledThrough: null,
@@ -88,7 +89,7 @@ function fromLabel(label: string, now: Date) {
   return new Date(now.getTime() - minutes * 60_000).toISOString();
 }
 
-function toStored(raw: BankTransaction, now: Date): StoredTransaction {
+function toStored(raw: SeedTransaction, now: Date): StoredTransaction {
   const transaction = transactionSchema.parse({
     ...raw,
     suggestedForBulk: raw.selectedForBulk,
@@ -117,7 +118,7 @@ function toStored(raw: BankTransaction, now: Date): StoredTransaction {
     ...transaction,
     faultTriggerOnApprove: raw.faultTriggerOnApprove ?? null,
     pendingReply: null,
-    unreadReplies: transaction.readiness === "client_replied" ? 1 : 0,
+    unreadReplies: transaction.readiness === Readiness.ClientReplied ? 1 : 0,
     postedSyncToken: posted && posted.syncToken,
     qboEntry: posted && {
       ...posted,
@@ -139,15 +140,12 @@ export function buildSeed(now = new Date()): DemoState {
     seedId: crypto.randomUUID(),
     seededAt: now.toISOString(),
     nextQboEntryNumber: 10_001,
-    accounts: Object.entries(INITIAL_ACCOUNTS).flatMap(([clientId, accounts]) =>
-      accounts.map((account) => ({
-        ...account,
-        clientId,
-        lastCheckedAt: fromLabel(account.lastCheckedAt, now),
-        syncStatus: account.syncStatus as Account["syncStatus"],
-        faultReason: account.faultReason ?? null,
-      })),
-    ),
+    accounts: ACCOUNT_BLUEPRINTS.map(({ pulledCount, ...account }) => ({
+      ...account,
+      aqqruePulledCount: pulledCount,
+      lastCheckedAt: fromLabel(account.lastCheckedAt, now),
+      faultReason: account.faultReason ?? null,
+    })),
     transactions: INITIAL_TRANSACTIONS.map((raw) => toStored(raw, now)),
     logs: INITIAL_SYNC_LOGS.map((log) => ({ ...log, timestamp: fromLabel(log.timestamp, now) })),
     inbox: [],

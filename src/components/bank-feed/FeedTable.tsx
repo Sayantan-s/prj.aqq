@@ -13,9 +13,16 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import type { Account } from "@/lib/api";
 import { EASE_OUT } from "@/lib/ease";
 import { cn } from "@/lib/utils";
-import { formatSignedMoney } from "./format";
-import { CountSlot, SkeletonBlock, SkeletonText } from "./Skeleton";
-import type { FeedRow } from "./types";
+import {
+  ActionType,
+  InFlightStatus,
+  QboCheckStatus,
+  Readiness,
+  SyncStatus,
+} from "@/lib/bank-feed/enums";
+import { formatSignedMoney } from "@/lib/bank-feed/money";
+import { CountSlot, SkeletonBlock, SkeletonText } from "@/components/shared/Skeleton";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 import { undoStatus } from "./UndoPanel";
 
 const MAX_SEARCH_LENGTH = 100;
@@ -32,15 +39,15 @@ interface FeedTableProps {
   accounts: Account[];
   selectedAccountId: string | "all";
   transactions: FeedRow[];
-  selectedTxId: string | null;
+  selectedTransactionId: string | null;
   newRowIds?: ReadonlySet<string>;
   justArrivedRowIds?: ReadonlySet<string>;
   batchSyncState: ButtonState;
-  onOpenTxDrawer: (txId: string) => void;
+  onOpenTransactionDrawer: (transactionId: string) => void;
   onRetryAccountPull: (accountId: string) => Promise<void>;
-  onToggleBulk: (txId: string, checked: boolean) => void;
-  onToggleSelectAllReady: (txIds: string[], checked: boolean) => void;
-  onApproveBatch: (txIds: string[]) => void;
+  onToggleBulk: (transactionId: string, checked: boolean) => void;
+  onToggleSelectAllReady: (transactionIds: string[], checked: boolean) => void;
+  onApproveBatch: (transactionIds: string[]) => void;
 }
 
 export function FeedTable({
@@ -52,11 +59,11 @@ export function FeedTable({
   accounts,
   selectedAccountId,
   transactions,
-  selectedTxId,
+  selectedTransactionId,
   newRowIds,
   justArrivedRowIds,
   batchSyncState,
-  onOpenTxDrawer,
+  onOpenTransactionDrawer,
   onRetryAccountPull,
   onToggleBulk,
   onToggleSelectAllReady,
@@ -81,36 +88,36 @@ export function FeedTable({
 
   const reviewCount = transactions.filter(
     (t) =>
-      t.readiness === "needs_choice" ||
-      t.readiness === "missing_document" ||
-      t.readiness === "waiting_on_client" ||
-      t.readiness === "client_replied",
+      t.readiness === Readiness.NeedsChoice ||
+      t.readiness === Readiness.MissingDocument ||
+      t.readiness === Readiness.WaitingOnClient ||
+      t.readiness === Readiness.ClientReplied,
   ).length;
-  const readyCount = transactions.filter((t) => t.readiness === "ready").length;
+  const readyCount = transactions.filter((t) => t.readiness === Readiness.Ready).length;
   const syncedCount = transactions.filter(
     (t) =>
-      t.readiness === "cleared_in_qbo" ||
-      t.readiness === "partial_qbo_match_pending" ||
-      t.readiness === "syncing_to_qbo" ||
-      t.readiness === "undoing_qbo",
+      t.readiness === Readiness.Cleared ||
+      t.readiness === Readiness.MatchPending ||
+      t.readiness === InFlightStatus.Syncing ||
+      t.readiness === InFlightStatus.Undoing,
   ).length;
 
-  const filteredTxs = useMemo(() => {
+  const filteredTransactions = useMemo(() => {
     return transactions.filter((t) => {
       const matchesTab =
         filter === "all"
           ? true
-          : filter === "ready"
-            ? t.readiness === "ready"
+          : filter === Readiness.Ready
+            ? t.readiness === Readiness.Ready
             : filter === "review"
-              ? t.readiness === "needs_choice" ||
-                t.readiness === "missing_document" ||
-                t.readiness === "waiting_on_client" ||
-                t.readiness === "client_replied"
-              : t.readiness === "cleared_in_qbo" ||
-                t.readiness === "partial_qbo_match_pending" ||
-                t.readiness === "syncing_to_qbo" ||
-                t.readiness === "undoing_qbo";
+              ? t.readiness === Readiness.NeedsChoice ||
+                t.readiness === Readiness.MissingDocument ||
+                t.readiness === Readiness.WaitingOnClient ||
+                t.readiness === Readiness.ClientReplied
+              : t.readiness === Readiness.Cleared ||
+                t.readiness === Readiness.MatchPending ||
+                t.readiness === InFlightStatus.Syncing ||
+                t.readiness === InFlightStatus.Undoing;
 
       if (!matchesTab) return false;
       if (!query.trim()) return true;
@@ -124,12 +131,12 @@ export function FeedTable({
   }, [filter, query, transactions]);
 
   const readySelected = useMemo(
-    () => transactions.filter((t) => t.readiness === "ready" && t.selectedForBulk),
+    () => transactions.filter((t) => t.readiness === Readiness.Ready && t.selectedForBulk),
     [transactions],
   );
   const readyInView = useMemo(
-    () => filteredTxs.filter((t) => t.readiness === "ready"),
-    [filteredTxs],
+    () => filteredTransactions.filter((t) => t.readiness === Readiness.Ready),
+    [filteredTransactions],
   );
   const allReadySelected = readyInView.length > 0 && readyInView.every((t) => t.selectedForBulk);
   const someReadySelected = !allReadySelected && readyInView.some((t) => t.selectedForBulk);
@@ -165,15 +172,15 @@ export function FeedTable({
             />
           </div>
         ),
-        cell: (tx) => {
-          const canCheck = tx.readiness === "ready";
+        cell: (transaction) => {
+          const canCheck = transaction.readiness === Readiness.Ready;
           return (
             <div className="flex items-center justify-center" data-row-interactive="true">
               <Checkbox
-                checked={tx.selectedForBulk && canCheck}
+                checked={transaction.selectedForBulk && canCheck}
                 disabled={!canCheck}
-                onCheckedChange={(checked) => onToggleBulk(tx.id, checked)}
-                aria-label={`Select ${tx.cleanMerchant}`}
+                onCheckedChange={(checked) => onToggleBulk(transaction.id, checked)}
+                aria-label={`Select ${transaction.cleanMerchant}`}
               />
             </div>
           );
@@ -185,9 +192,9 @@ export function FeedTable({
         header: "Date",
         width: "116px",
         sortable: true,
-        sortValue: (tx) => tx.date,
-        cell: (tx) => (
-          <span className="font-mono text-[11px] text-muted-foreground">{tx.date}</span>
+        sortValue: (transaction) => transaction.date,
+        cell: (transaction) => (
+          <span className="font-mono text-[11px] text-muted-foreground">{transaction.date}</span>
         ),
       },
       {
@@ -201,16 +208,16 @@ export function FeedTable({
         header: "Merchant / Bank Feed",
         width: "330px",
         sortable: true,
-        sortValue: (tx) => tx.cleanMerchant.toLowerCase(),
-        cell: (tx) => {
-          const isSelected = selectedTxId === tx.id;
-          const isNew = newRowIds?.has(tx.id) ?? false;
-          const isJustArrived = justArrivedRowIds?.has(tx.id) ?? false;
+        sortValue: (transaction) => transaction.cleanMerchant.toLowerCase(),
+        cell: (transaction) => {
+          const isSelected = selectedTransactionId === transaction.id;
+          const isNew = newRowIds?.has(transaction.id) ?? false;
+          const isJustArrived = justArrivedRowIds?.has(transaction.id) ?? false;
           return (
             <button
               type="button"
-              aria-label={`Inspect ${tx.cleanMerchant}`}
-              onClick={() => onOpenTxDrawer(tx.id)}
+              aria-label={`Inspect ${transaction.cleanMerchant}`}
+              onClick={() => onOpenTransactionDrawer(transaction.id)}
               className={cn(
                 "flex w-full flex-col text-left leading-tight",
                 isSelected && "text-primary",
@@ -218,7 +225,7 @@ export function FeedTable({
             >
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-xs font-semibold text-foreground hover:text-primary hover:underline">
-                  {tx.cleanMerchant}
+                  {transaction.cleanMerchant}
                 </span>
                 <AnimatePresence initial={isJustArrived}>
                   {isNew && (
@@ -250,7 +257,7 @@ export function FeedTable({
                     </motion.span>
                   )}
                 </AnimatePresence>
-                {tx.userEdited && (
+                {transaction.userEdited && (
                   <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
                     <Pencil className="size-2.5" />
                     Edited
@@ -258,7 +265,7 @@ export function FeedTable({
                 )}
               </div>
               <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                {tx.bankDescription}
+                {transaction.bankDescription}
               </span>
             </button>
           );
@@ -270,9 +277,11 @@ export function FeedTable({
         header: "Account",
         width: "160px",
         sortable: true,
-        sortValue: (tx) => accountName(tx.accountId),
-        cell: (tx) => (
-          <span className="text-[11px] text-muted-foreground">{accountName(tx.accountId)}</span>
+        sortValue: (transaction) => accountName(transaction.accountId),
+        cell: (transaction) => (
+          <span className="text-[11px] text-muted-foreground">
+            {accountName(transaction.accountId)}
+          </span>
         ),
       },
       {
@@ -282,10 +291,10 @@ export function FeedTable({
         width: "120px",
         align: "right",
         sortable: true,
-        sortValue: (tx) => tx.amount,
-        cell: (tx) => (
+        sortValue: (transaction) => transaction.amount,
+        cell: (transaction) => (
           <span className="text-xs font-semibold text-foreground tabular-nums">
-            {formatSignedMoney(tx.amount)}
+            {formatSignedMoney(transaction.amount)}
           </span>
         ),
       },
@@ -300,18 +309,18 @@ export function FeedTable({
         header: "Proposal & Confidence",
         width: "240px",
         sortable: true,
-        sortValue: (tx) => tx.aiConfidence,
-        cell: (tx) => (
+        sortValue: (transaction) => transaction.aiConfidence,
+        cell: (transaction) => (
           <div className="flex items-center gap-1.5 text-xs">
             <span className="truncate text-foreground">
-              {tx.proposedAction === "match"
+              {transaction.proposedAction === ActionType.Match
                 ? "Match QBO Payment"
-                : tx.proposedAction === "split"
-                  ? `Split (${tx.splitLines.length} lines)`
-                  : tx.proposedCategory}
+                : transaction.proposedAction === ActionType.Split
+                  ? `Split (${transaction.splitLines.length} lines)`
+                  : transaction.proposedCategory}
             </span>
             <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
-              {tx.aiConfidence}%
+              {transaction.aiConfidence}%
             </span>
           </div>
         ),
@@ -323,15 +332,15 @@ export function FeedTable({
         width: "184px",
         align: "right",
         sortable: true,
-        sortValue: (tx) => tx.readiness,
-        cell: (tx) => (
+        sortValue: (transaction) => transaction.readiness,
+        cell: (transaction) => (
           <button
             type="button"
-            aria-label={`Open ${tx.cleanMerchant} readiness details`}
-            onClick={() => onOpenTxDrawer(tx.id)}
+            aria-label={`Open ${transaction.cleanMerchant} readiness details`}
+            onClick={() => onOpenTransactionDrawer(transaction.id)}
             className="inline-flex justify-end"
           >
-            {renderReadinessPill(tx)}
+            {renderReadinessPill(transaction)}
           </button>
         ),
       },
@@ -341,19 +350,21 @@ export function FeedTable({
       allReadySelected,
       justArrivedRowIds,
       newRowIds,
-      onOpenTxDrawer,
+      onOpenTransactionDrawer,
       onToggleBulk,
       onToggleSelectAllReady,
       readyInView,
       reduceMotion,
-      selectedTxId,
+      selectedTransactionId,
       someReadySelected,
     ],
   );
 
   const selectedIncompleteAccount =
     selectedAccountId !== "all"
-      ? accounts.find((a) => a.id === selectedAccountId && a.syncStatus === "incomplete_pull")
+      ? accounts.find(
+          (a) => a.id === selectedAccountId && a.syncStatus === SyncStatus.IncompletePull,
+        )
       : undefined;
   const pullGap = selectedIncompleteAccount
     ? Math.max(
@@ -436,21 +447,21 @@ export function FeedTable({
         className={cn("min-h-0 flex-1", loading && "shimmer")}
       >
         <Table
-          data={filteredTxs}
+          data={filteredTransactions}
           loading={loading}
           columns={columns}
-          getRowId={(tx) => tx.id}
+          getRowId={(transaction) => transaction.id}
           rowHeight={56}
           height={tableHeight}
           overscan={10}
           resizable
-          onRowClick={(tx) => onOpenTxDrawer(tx.id)}
-          getRowClassName={(tx) =>
-            selectedTxId === tx.id
+          onRowClick={(transaction) => onOpenTransactionDrawer(transaction.id)}
+          getRowClassName={(transaction) =>
+            selectedTransactionId === transaction.id
               ? "bg-primary/[0.06] hover:bg-primary/[0.08]"
-              : tx.readiness === "partial_qbo_match_pending"
+              : transaction.readiness === Readiness.MatchPending
                 ? "bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-950/20"
-                : newRowIds?.has(tx.id)
+                : newRowIds?.has(transaction.id)
                   ? "bg-emerald-500/[0.06] duration-300 ease-(--ease-out) hover:bg-emerald-500/[0.09] dark:bg-emerald-500/[0.1]"
                   : "duration-300 ease-(--ease-out)"
           }
@@ -466,8 +477,8 @@ export function FeedTable({
       {/* Pinned Status Bar */}
       <div className="flex shrink-0 items-center justify-between border-t border-border bg-card/40 px-4 py-2 text-[11px] text-muted-foreground">
         <span className={cn(loading && "invisible")}>
-          Showing {filteredTxs.length} of {transactions.length} rows · Click column headers to sort
-          or drag edges to resize
+          Showing {filteredTransactions.length} of {transactions.length} rows · Click column headers
+          to sort or drag edges to resize
         </span>
         <span className={cn("tabular-nums", loading && "invisible")}>
           {readySelected.length} ready selected for QBO
@@ -477,61 +488,64 @@ export function FeedTable({
   );
 }
 
-function renderReadinessPill(tx: FeedRow) {
-  switch (tx.readiness) {
-    case "ready":
+function renderReadinessPill(transaction: FeedRow) {
+  switch (transaction.readiness) {
+    case Readiness.Ready:
       return (
         <span className="inline-flex items-center rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-medium text-muted-foreground hover:border-border-strong">
           Ready
         </span>
       );
-    case "needs_choice":
+    case Readiness.NeedsChoice:
       return (
         <AnimatedBadge status="warning" size="sm">
-          Choose Match ({tx.matchCandidates.length})
+          Choose Match ({transaction.matchCandidates.length})
         </AnimatedBadge>
       );
-    case "missing_document":
+    case Readiness.MissingDocument:
       return (
-        <AnimatedBadge status={tx.proposedAction === "split" ? "danger" : "neutral"} size="sm">
-          {tx.proposedAction === "split" ? "Blocked: No CSV" : "Needs Info"}
+        <AnimatedBadge
+          status={transaction.proposedAction === ActionType.Split ? "danger" : "neutral"}
+          size="sm"
+        >
+          {transaction.proposedAction === ActionType.Split ? "Blocked: No CSV" : "Needs Info"}
         </AnimatedBadge>
       );
-    case "waiting_on_client":
+    case Readiness.WaitingOnClient:
       return (
         <AnimatedBadge status="neutral" size="sm">
           Waiting on Client
         </AnimatedBadge>
       );
-    case "client_replied":
+    case Readiness.ClientReplied:
       return (
         <AnimatedBadge status="info" size="sm">
           Client Replied
         </AnimatedBadge>
       );
-    case "syncing_to_qbo":
+    case InFlightStatus.Syncing:
       return (
         <AnimatedBadge status="loading" size="sm">
           Syncing QBO
         </AnimatedBadge>
       );
-    case "partial_qbo_match_pending":
+    case Readiness.MatchPending:
       return (
         <AnimatedBadge status="warning" size="sm">
-          {tx.qboCheckStatus === "unconfirmed_timeout"
+          {transaction.qboCheckStatus === QboCheckStatus.UnconfirmedTimeout
             ? "Check Unconfirmed"
             : "Partial: Match Pending"}
         </AnimatedBadge>
       );
-    case "cleared_in_qbo": {
-      const status = undoStatus(tx);
+    case Readiness.Cleared: {
+      const status = undoStatus(transaction);
       return (
         <AnimatedBadge status="success" size="sm">
           {status ? `Cleared · ${status}` : "Cleared in QBO"}
         </AnimatedBadge>
       );
     }
-    case "undoing_qbo":
+    case InFlightStatus.Undoing:
       return (
         <AnimatedBadge status="loading" size="sm">
           Checking QBO

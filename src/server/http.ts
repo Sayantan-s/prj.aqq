@@ -1,8 +1,9 @@
 import { connection, type NextRequest } from "next/server";
 import { z } from "zod";
-import { ERROR_STATUS } from "@/lib/bank-feed/constants";
+import { ERROR_STATUS } from "@/lib/bank-feed/error-status";
 import type { apiFailureSchema, apiSuccessSchema } from "@/lib/bank-feed/contracts";
 import type { Operation } from "@/lib/bank-feed/operations";
+import { ErrorCode } from "@/lib/bank-feed/enums";
 import { ApiException } from "./errors";
 
 type ApiFailure = z.output<typeof apiFailureSchema>;
@@ -39,7 +40,7 @@ export function handleApi<O extends Operation>(operation: O, handler: Handler<O>
       const failure =
         cause instanceof ApiException
           ? cause
-          : new ApiException("INTERNAL", "Something went wrong. Please try again.");
+          : new ApiException(ErrorCode.Internal, "Something went wrong. Please try again.");
       const status = ERROR_STATUS[failure.code];
       if (status >= 500) {
         console.error(`[api] ${operation.method} ${operation.path} requestId=${requestId}`, cause);
@@ -64,10 +65,10 @@ function parse(schema: z.ZodType, value: unknown) {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
   throw new ApiException(
-    "INVALID_REQUEST",
+    ErrorCode.InvalidRequest,
     "The request is not valid.",
     result.error.issues.map((issue) => ({
-      code: "INVALID_REQUEST",
+      code: ErrorCode.InvalidRequest,
       message: issue.message,
       path: issue.path.join(".") || null,
       transactionId: null,
@@ -90,6 +91,6 @@ async function readBody(schema: z.ZodType, request: NextRequest) {
   try {
     return await request.json();
   } catch {
-    throw new ApiException("INVALID_REQUEST", "The request body must be valid JSON.");
+    throw new ApiException(ErrorCode.InvalidRequest, "The request body must be valid JSON.");
   }
 }

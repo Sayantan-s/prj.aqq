@@ -1,4 +1,4 @@
-import { SkeletonBlock, SkeletonRegion, SkeletonText } from "@/components/bank-feed/Skeleton";
+import { SkeletonBlock, SkeletonRegion, SkeletonText } from "@/components/shared/Skeleton";
 import { cn } from "@/lib/utils";
 
 export function InboxSkeleton() {

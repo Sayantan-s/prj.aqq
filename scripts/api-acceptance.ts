@@ -11,7 +11,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { isApiFailure } from "@/lib/api";
 import { client } from "@/lib/api/generated/client.gen";
 import * as api from "@/lib/api/generated/sdk.gen";
-import type { ErrorCode } from "@/lib/bank-feed/contracts";
+import type { ErrorCode } from "@/lib/bank-feed/enums";
 import {
   DEFAULT_PLACE,
   LAST_PLACE_COOKIE,

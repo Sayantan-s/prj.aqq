@@ -35,48 +35,57 @@ import {
   SelectValue,
 } from "@/components/motion/select";
 import type { Account, SplitLine, UpdateTransactionRequest } from "@/lib/api";
-import { parseContact } from "@/components/messenger/conversation";
-import { CATEGORIES } from "@/lib/bank-feed/constants";
+import { parseContact } from "@/lib/bank-feed/contact";
 import type { RoutineCluster } from "@/lib/bank-feed/routine-clusters";
 import { cn } from "@/lib/utils";
-import { formatMoney, formatSignedMoney } from "./format";
-import { RelativeTime } from "./relative-time";
+import {
+  ActionType,
+  Category,
+  InFlightStatus,
+  MessageSender,
+  QboCheckStatus,
+  Readiness,
+  SaveTiming,
+  CATEGORIES,
+} from "@/lib/bank-feed/enums";
+import { formatMoney, formatSignedMoney } from "@/lib/bank-feed/money";
+import { RelativeTime } from "@/components/shared/RelativeTime";
 import { InspectorSkeleton } from "./skeletons";
-import type { EditRow, FeedRow } from "./types";
+import type { EditRow, FeedRow } from "@/lib/bank-feed/feed-row";
 import { type UndoActions, UndoPanel } from "./UndoPanel";
 
 interface InspectorDrawerProps {
-  tx: FeedRow | null;
+  transaction: FeedRow | null;
   account?: Account;
   clientContactName: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit: EditRow;
   routineCluster?: { cluster: RoutineCluster; index: number } | null;
-  onSelectClusterRow?: (txId: string) => void;
+  onSelectClusterRow?: (transactionId: string) => void;
   onApplyToCluster?: (ids: string[], patch: UpdateTransactionRequest, merchant: string) => void;
   onApproveCluster?: (ids: string[]) => void;
-  onAskClient: (txId: string) => void;
-  onProvidePayrollReport: (txId: string) => void;
-  onApproveSingle: (txId: string) => void;
-  onFinishMatchingQbo: (txId: string) => void;
-  onRecheckQboStatus: (txId: string) => void;
+  onAskClient: (transactionId: string) => void;
+  onProvidePayrollReport: (transactionId: string) => void;
+  onApproveSingle: (transactionId: string) => void;
+  onFinishMatchingQbo: (transactionId: string) => void;
+  onRecheckQboStatus: (transactionId: string) => void;
   undoActions: UndoActions;
 }
 
 export function InspectorDrawer(props: InspectorDrawerProps) {
-  const { tx, open, onOpenChange } = props;
+  const { transaction, open, onOpenChange } = props;
 
   return (
     <Drawer
       open={open}
       onOpenChange={onOpenChange}
       side="right"
-      ariaLabel={tx ? `Inspect ${tx.cleanMerchant}` : "Transaction inspector"}
+      ariaLabel={transaction ? `Inspect ${transaction.cleanMerchant}` : "Transaction inspector"}
       className="w-full max-w-[560px] overflow-hidden p-0"
     >
-      {tx ? (
-        <InspectorDrawerBody key={tx.id} {...props} tx={tx} />
+      {transaction ? (
+        <InspectorDrawerBody key={transaction.id} {...props} transaction={transaction} />
       ) : (
         <>
           <InspectorSkeleton />
@@ -95,7 +104,7 @@ export function InspectorDrawer(props: InspectorDrawerProps) {
 }
 
 function InspectorDrawerBody({
-  tx,
+  transaction,
   account,
   clientContactName,
   onOpenChange,
@@ -110,42 +119,48 @@ function InspectorDrawerBody({
   onFinishMatchingQbo,
   onRecheckQboStatus,
   undoActions,
-}: Omit<InspectorDrawerProps, "tx" | "open"> & { tx: FeedRow }) {
+}: Omit<InspectorDrawerProps, "tx" | "open"> & { transaction: FeedRow }) {
   const [showMoreFields, setShowMoreFields] = useState(false);
   const matchHeadingId = useId();
   const [openSplitSelectId, setOpenSplitSelectId] = useState<string | null>(null);
 
-  const targetAbsAmount = Math.abs(tx.amount);
-  const { splitLines } = tx;
+  const targetAbsAmount = Math.abs(transaction.amount);
+  const { splitLines } = transaction;
   const splitSum = splitLines.reduce((sum, l) => sum + Number(l.amount || 0), 0);
   const splitDiff = Number((targetAbsAmount - splitSum).toFixed(2));
   const isSplitBalanced =
-    tx.proposedAction !== "split" || (splitLines.length > 0 && Math.abs(splitDiff) < 0.01);
+    transaction.proposedAction !== ActionType.Split ||
+    (splitLines.length > 0 && Math.abs(splitDiff) < 0.01);
 
-  const needsReport = tx.savedTask !== null && !tx.reportAttached;
+  const needsReport = transaction.savedTask !== null && !transaction.reportAttached;
 
   const canApproveNow =
-    (tx.readiness === "ready" || tx.readiness === "client_replied") &&
-    tx.vendorName.trim() !== "" &&
+    (transaction.readiness === Readiness.Ready ||
+      transaction.readiness === Readiness.ClientReplied) &&
+    transaction.vendorName.trim() !== "" &&
     isSplitBalanced &&
-    !(tx.proposedAction === "split" && needsReport) &&
-    !(tx.proposedAction === "match" && !tx.selectedMatchId);
+    !(transaction.proposedAction === ActionType.Split && needsReport) &&
+    !(transaction.proposedAction === ActionType.Match && !transaction.selectedMatchId);
 
   const approveButtonState: ButtonState =
-    tx.readiness === "syncing_to_qbo"
+    transaction.readiness === InFlightStatus.Syncing
       ? "loading"
-      : tx.readiness === "cleared_in_qbo"
+      : transaction.readiness === Readiness.Cleared
         ? "success"
         : "idle";
 
-  const hasMatchCandidates = tx.matchCandidates.length > 0;
-  const latestClientReply = [...tx.clientMessages].reverse().find((m) => m.sender === "client");
-  const latestQuestion = [...tx.clientMessages].reverse().find((m) => m.sender === "accountant");
+  const hasMatchCandidates = transaction.matchCandidates.length > 0;
+  const latestClientReply = [...transaction.clientMessages]
+    .reverse()
+    .find((m) => m.sender === MessageSender.Client);
+  const latestQuestion = [...transaction.clientMessages]
+    .reverse()
+    .find((m) => m.sender === MessageSender.Accountant);
 
   const contact = parseContact(clientContactName);
 
   const saveSplitLines = (lines: SplitLine[], when?: "now" | "after-typing") =>
-    onEdit(tx.id, { splitLines: lines }, when);
+    onEdit(transaction.id, { splitLines: lines }, when);
 
   const handleSplitLineChange = (
     lineId: string,
@@ -169,7 +184,7 @@ function InspectorDrawerBody({
       ...splitLines,
       {
         id: crypto.randomUUID(),
-        category: "Office Supplies",
+        category: Category.OfficeSupplies,
         memo: "",
         amount: Math.max(0, splitDiff),
       },
@@ -185,7 +200,7 @@ function InspectorDrawerBody({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold tracking-tight text-foreground">
-              {tx.cleanMerchant}
+              {transaction.cleanMerchant}
             </h2>
             {account && (
               <span className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -195,10 +210,10 @@ function InspectorDrawerBody({
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-[11px]">
             <p className="min-w-0 truncate font-mono text-muted-foreground">
-              {tx.date} · {tx.bankDescription}
+              {transaction.date} · {transaction.bankDescription}
             </p>
             {/* On this line, where it can't wrap the title and push the form down. */}
-            {tx.userEdited && (
+            {transaction.userEdited && (
               <span
                 title="Your changes are kept when this account syncs again"
                 className="inline-flex shrink-0 items-center gap-1 font-medium text-primary"
@@ -213,10 +228,10 @@ function InspectorDrawerBody({
         <div className="flex shrink-0 items-center gap-3">
           <div className="text-right">
             <div className="text-lg font-bold text-foreground tabular-nums">
-              {formatSignedMoney(tx.amount)}
+              {formatSignedMoney(transaction.amount)}
             </div>
             <span className="text-[10px] text-muted-foreground">
-              {tx.aiConfidence}% AI confidence
+              {transaction.aiConfidence}% AI confidence
             </span>
           </div>
           <button
@@ -235,7 +250,7 @@ function InspectorDrawerBody({
         className="flex-1 space-y-4 overflow-y-auto px-6 py-5"
         data-drawer-no-drag
         // What is being posted must not change underneath it.
-        inert={tx.readiness === "syncing_to_qbo"}
+        inert={transaction.readiness === InFlightStatus.Syncing}
       >
         {/* Routine Merchant Cluster Stepper */}
         {routineCluster && routineCluster.cluster.rows.length > 1 && (
@@ -247,7 +262,7 @@ function InspectorDrawerBody({
                   <span className="truncate text-xs font-semibold text-foreground">
                     {routineCluster.cluster.merchant} · {routineCluster.cluster.rows.length} routine
                   </span>
-                  {routineCluster.cluster.outlierIds.has(tx.id) && (
+                  {routineCluster.cluster.outlierIds.has(transaction.id) && (
                     <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                       Amount outlier
                     </span>
@@ -301,11 +316,11 @@ function InspectorDrawerBody({
               Why Aqqrue proposed this
             </span>
             <span className="text-[11px] font-medium text-foreground/70 tabular-nums">
-              {tx.aiConfidence}% AI confidence
+              {transaction.aiConfidence}% AI confidence
             </span>
           </div>
           <p className="mt-2.5 min-h-[2lh] text-sm leading-relaxed text-pretty text-foreground">
-            {tx.aiExplanation}
+            {transaction.aiExplanation}
           </p>
         </div>
 
@@ -337,36 +352,37 @@ function InspectorDrawerBody({
               </p>
             </div>
 
-            {tx.priorNote && (
+            {transaction.priorNote && (
               <p className="rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                <strong className="text-foreground">Prior note preserved:</strong> {tx.priorNote}
+                <strong className="text-foreground">Prior note preserved:</strong>{" "}
+                {transaction.priorNote}
               </p>
             )}
           </div>
         )}
 
         {/* PARTIAL QBO RECOVERY STATE */}
-        {tx.readiness === "partial_qbo_match_pending" && (
+        {transaction.readiness === Readiness.MatchPending && (
           <div className="space-y-3 rounded-xl border border-amber-400 bg-amber-50/70 p-4 dark:bg-amber-950/20">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
               <div>
                 <p className="text-xs font-semibold text-amber-950 dark:text-amber-200">
-                  {tx.qboCheckStatus === "unconfirmed_timeout"
-                    ? `Approve & Check Unconfirmed: ${tx.qboEntryId} Clearance Timed Out`
-                    : `Partial QBO Sync Fault: ${tx.qboEntryId} Created, Bank Row Unmatched`}
+                  {transaction.qboCheckStatus === QboCheckStatus.UnconfirmedTimeout
+                    ? `Approve & Check Unconfirmed: ${transaction.qboEntryId} Clearance Timed Out`
+                    : `Partial QBO Sync Fault: ${transaction.qboEntryId} Created, Bank Row Unmatched`}
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-amber-900 dark:text-amber-300">
-                  {tx.qboCheckStatus === "unconfirmed_timeout"
-                    ? `Aqqrue sent ${tx.qboEntryId} to QuickBooks, but the QBO verification check timed out before confirming "Categorized". Re-check QBO before re-posting to avoid duplicates.`
-                    : `Step 1 (Public API) created ${tx.qboEntryId} in QuickBooks, but Step 2 (clearing the bank-feed row) failed. Do not re-approve from scratch or QBO will double-count ${formatSignedMoney(tx.amount)}.`}
+                  {transaction.qboCheckStatus === QboCheckStatus.UnconfirmedTimeout
+                    ? `Aqqrue sent ${transaction.qboEntryId} to QuickBooks, but the QBO verification check timed out before confirming "Categorized". Re-check QBO before re-posting to avoid duplicates.`
+                    : `Step 1 (Public API) created ${transaction.qboEntryId} in QuickBooks, but Step 2 (clearing the bank-feed row) failed. Do not re-approve from scratch or QBO will double-count ${formatSignedMoney(transaction.amount)}.`}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              {tx.qboCheckStatus === "unconfirmed_timeout" ? (
+              {transaction.qboCheckStatus === QboCheckStatus.UnconfirmedTimeout ? (
                 <Button
-                  onClick={() => onRecheckQboStatus(tx.id)}
+                  onClick={() => onRecheckQboStatus(transaction.id)}
                   className="w-full rounded-lg bg-amber-700 text-white hover:bg-amber-800"
                 >
                   <RefreshCw className="size-3.5" />
@@ -374,7 +390,7 @@ function InspectorDrawerBody({
                 </Button>
               ) : (
                 <Button
-                  onClick={() => onFinishMatchingQbo(tx.id)}
+                  onClick={() => onFinishMatchingQbo(transaction.id)}
                   className="w-full rounded-lg bg-amber-700 text-white hover:bg-amber-800"
                 >
                   <Link2 className="size-3.5" />
@@ -385,14 +401,15 @@ function InspectorDrawerBody({
           </div>
         )}
 
-        {(tx.readiness === "cleared_in_qbo" || tx.readiness === "undoing_qbo") && (
-          <UndoPanel tx={tx} actions={undoActions} />
+        {(transaction.readiness === Readiness.Cleared ||
+          transaction.readiness === InFlightStatus.Undoing) && (
+          <UndoPanel transaction={transaction} actions={undoActions} />
         )}
 
         {/* ACTIVE EDITORS */}
-        {tx.readiness !== "cleared_in_qbo" &&
-          tx.readiness !== "undoing_qbo" &&
-          tx.readiness !== "partial_qbo_match_pending" && (
+        {transaction.readiness !== Readiness.Cleared &&
+          transaction.readiness !== InFlightStatus.Undoing &&
+          transaction.readiness !== Readiness.MatchPending && (
             <>
               <div>
                 <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
@@ -406,12 +423,12 @@ function InspectorDrawerBody({
                       { id: "split", label: "Split / Task", Icon: Split },
                     ] as const
                   ).map(({ id, label, Icon }) => {
-                    const active = tx.proposedAction === id;
+                    const active = transaction.proposedAction === id;
                     return (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => onEdit(tx.id, { proposedAction: id })}
+                        onClick={() => onEdit(transaction.id, { proposedAction: id })}
                         className={cn(
                           "flex press items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors duration-150",
                           active
@@ -427,13 +444,13 @@ function InspectorDrawerBody({
                 </div>
               </div>
 
-              {hasMatchCandidates && tx.proposedAction === "categorize" && (
+              {hasMatchCandidates && transaction.proposedAction === ActionType.Categorize && (
                 <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50/70 p-3 text-xs text-rose-900 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <div>
                     <p className="font-semibold">Double-Count Risk</p>
                     <p className="mt-0.5 text-[11px]">
-                      Bill Payment #104 ({formatSignedMoney(tx.amount)}) already exists in
+                      Bill Payment #104 ({formatSignedMoney(transaction.amount)}) already exists in
                       QuickBooks. Creating a new Expense will record -$4,800 instead of -$2,400.
                     </p>
                   </div>
@@ -441,7 +458,7 @@ function InspectorDrawerBody({
               )}
 
               {/* 1. SIMPLE EXPENSE EDITOR */}
-              {tx.proposedAction === "categorize" && (
+              {transaction.proposedAction === ActionType.Categorize && (
                 <div className="space-y-3 rounded-xl border border-border bg-card/40 p-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
@@ -449,10 +466,10 @@ function InspectorDrawerBody({
                         QBO Category / Account
                       </span>
                       <Select
-                        value={tx.proposedCategory}
+                        value={transaction.proposedCategory}
                         onValueChange={(value) => {
                           const category = CATEGORIES.find((c) => c === value);
-                          if (category) onEdit(tx.id, { proposedCategory: category });
+                          if (category) onEdit(transaction.id, { proposedCategory: category });
                         }}
                         className="mt-1"
                       >
@@ -476,9 +493,11 @@ function InspectorDrawerBody({
                         id="qbo-vendor"
                         label="Vendor / Payee"
                         type="text"
-                        value={tx.vendorName}
+                        value={transaction.vendorName}
                         maxLength={200}
-                        onChange={(value) => onEdit(tx.id, { vendorName: value }, "after-typing")}
+                        onChange={(value) =>
+                          onEdit(transaction.id, { vendorName: value }, SaveTiming.AfterTyping)
+                        }
                         classNames={{
                           root: "gap-1",
                           label: "px-0 text-[11px] font-medium text-muted-foreground",
@@ -493,9 +512,11 @@ function InspectorDrawerBody({
                     id="qbo-memo"
                     label="Memo / Description"
                     type="text"
-                    value={tx.memo}
+                    value={transaction.memo}
                     maxLength={500}
-                    onChange={(value) => onEdit(tx.id, { memo: value }, "after-typing")}
+                    onChange={(value) =>
+                      onEdit(transaction.id, { memo: value }, SaveTiming.AfterTyping)
+                    }
                     classNames={{
                       root: "gap-1",
                       label: "px-0 text-[11px] font-medium text-muted-foreground",
@@ -506,9 +527,11 @@ function InspectorDrawerBody({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                     <Checkbox
-                      checked={Boolean(tx.rememberRule)}
-                      onCheckedChange={(checked) => onEdit(tx.id, { rememberRule: checked })}
-                      label={`Remember for future ${tx.cleanMerchant} charges`}
+                      checked={Boolean(transaction.rememberRule)}
+                      onCheckedChange={(checked) =>
+                        onEdit(transaction.id, { rememberRule: checked })
+                      }
+                      label={`Remember for future ${transaction.cleanMerchant} charges`}
                       className="gap-2 text-[11px] text-muted-foreground"
                     />
                     <button
@@ -544,12 +567,12 @@ function InspectorDrawerBody({
                           onApplyToCluster(
                             routineCluster.cluster.rows
                               .map((r) => r.id)
-                              .filter((id) => id !== tx.id),
+                              .filter((id) => id !== transaction.id),
                             {
-                              proposedCategory: tx.proposedCategory,
-                              vendorName: tx.vendorName,
-                              memo: tx.memo,
-                              rememberRule: tx.rememberRule,
+                              proposedCategory: transaction.proposedCategory,
+                              vendorName: transaction.vendorName,
+                              memo: transaction.memo,
+                              rememberRule: transaction.rememberRule,
                             },
                             routineCluster.cluster.merchant,
                           )
@@ -564,7 +587,7 @@ function InspectorDrawerBody({
               )}
 
               {/* 2. EXISTING MATCH PICKER */}
-              {tx.proposedAction === "match" && (
+              {transaction.proposedAction === ActionType.Match && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span id={matchHeadingId} className="text-xs font-semibold text-foreground">
@@ -578,13 +601,14 @@ function InspectorDrawerBody({
                   {hasMatchCandidates && (
                     <RadioGroup
                       aria-labelledby={matchHeadingId}
-                      value={tx.selectedMatchId ?? ""}
+                      value={transaction.selectedMatchId ?? ""}
                       onValueChange={(id) => {
-                        if (id !== tx.selectedMatchId) onEdit(tx.id, { selectedMatchId: id });
+                        if (id !== transaction.selectedMatchId)
+                          onEdit(transaction.id, { selectedMatchId: id });
                       }}
                       className="gap-2.5"
                     >
-                      {tx.matchCandidates.map((cand) => (
+                      {transaction.matchCandidates.map((cand) => (
                         <RadioGroupItem
                           key={cand.id}
                           value={cand.id}
@@ -618,23 +642,23 @@ function InspectorDrawerBody({
               )}
 
               {/* 3. PAYROLL SPLIT + SAVED TASK + LIVE MATH BAR */}
-              {tx.proposedAction === "split" && (
+              {transaction.proposedAction === ActionType.Split && (
                 <div className="space-y-3">
-                  {tx.savedTask && (
+                  {transaction.savedTask && (
                     <div className="rounded-xl border border-border bg-card/70 p-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground">
-                          Saved Task: &ldquo;{tx.savedTask.name}&rdquo;
+                          Saved Task: &ldquo;{transaction.savedTask.name}&rdquo;
                         </span>
                         <AnimatedBadge status="info" size="sm">
                           Firm Playbook
                         </AnimatedBadge>
                       </div>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {tx.savedTask.triggerDescription}
+                        {transaction.savedTask.triggerDescription}
                       </p>
                       <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-                        {tx.savedTask.instructions.map((step, i) => (
+                        {transaction.savedTask.instructions.map((step, i) => (
                           <li key={i}>{step}</li>
                         ))}
                       </ul>
@@ -645,16 +669,17 @@ function InspectorDrawerBody({
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50/70 p-4 dark:border-rose-900 dark:bg-rose-950/20">
                       <div>
                         <p className="text-xs font-semibold text-rose-900 dark:text-rose-200">
-                          Blocked: Missing {tx.savedTask?.requiredDocument ?? "Payroll Report"}
+                          Blocked: Missing{" "}
+                          {transaction.savedTask?.requiredDocument ?? "Payroll Report"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-rose-800 dark:text-rose-300">
-                          Aqqrue is {tx.aiConfidence}% sure this is Payroll, but ratios vary each
-                          payday. Provide the report to populate split lines.
+                          Aqqrue is {transaction.aiConfidence}% sure this is Payroll, but ratios
+                          vary each payday. Provide the report to populate split lines.
                         </p>
                       </div>
                       <Button
                         size="sm"
-                        onClick={() => onProvidePayrollReport(tx.id)}
+                        onClick={() => onProvidePayrollReport(transaction.id)}
                         className="rounded-lg bg-rose-700 text-white hover:bg-rose-800"
                       >
                         <Upload className="size-3.5" />
@@ -665,14 +690,14 @@ function InspectorDrawerBody({
                     <div className="space-y-2.5 rounded-xl border border-border bg-card/40 p-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-foreground">
-                          Split Breakdown ({tx.reportFileName ?? "Manual"})
+                          Split Breakdown ({transaction.reportFileName ?? "Manual"})
                         </span>
                         <div className="flex items-center gap-1.5">
-                          {tx.savedTask && (
+                          {transaction.savedTask && (
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={() => onProvidePayrollReport(tx.id)}
+                              onClick={() => onProvidePayrollReport(transaction.id)}
                               className="h-7 rounded-lg px-2 text-[11px]"
                             >
                               Replace CSV
@@ -731,7 +756,11 @@ function InspectorDrawerBody({
                               placeholder="Memo"
                               maxLength={500}
                               onChange={(value) =>
-                                handleSplitLineChange(line.id, { memo: value }, "after-typing")
+                                handleSplitLineChange(
+                                  line.id,
+                                  { memo: value },
+                                  SaveTiming.AfterTyping,
+                                )
                               }
                               classNames={{
                                 root: "col-span-3",
@@ -742,7 +771,7 @@ function InspectorDrawerBody({
                             <AmountInput
                               value={line.amount}
                               onChange={(amount) =>
-                                handleSplitLineChange(line.id, { amount }, "after-typing")
+                                handleSplitLineChange(line.id, { amount }, SaveTiming.AfterTyping)
                               }
                               classNames={{
                                 root: "col-span-3",
@@ -801,10 +830,10 @@ function InspectorDrawerBody({
 
               <div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-3.5 py-2.5">
                 <span className="text-xs text-muted-foreground">
-                  {tx.readiness === "waiting_on_client" && tx.askedAt ? (
+                  {transaction.readiness === Readiness.WaitingOnClient && transaction.askedAt ? (
                     <>
-                      Asked {contact.greeting} <RelativeTime value={tx.askedAt} />. You can keep
-                      working meanwhile.
+                      Asked {contact.greeting} <RelativeTime value={transaction.askedAt} />. You can
+                      keep working meanwhile.
                     </>
                   ) : (
                     `Need clarification from ${contact.greeting}?`
@@ -813,11 +842,11 @@ function InspectorDrawerBody({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => onAskClient(tx.id)}
+                  onClick={() => onAskClient(transaction.id)}
                   className="h-7 shrink-0 rounded-lg px-2.5 text-[11px]"
                 >
                   <MessageSquare className="size-3" />
-                  {tx.clientMessages.length > 0 ? "Open Chat" : "Ask Client"}
+                  {transaction.clientMessages.length > 0 ? "Open Chat" : "Ask Client"}
                 </Button>
               </div>
             </>
@@ -825,9 +854,9 @@ function InspectorDrawerBody({
       </div>
 
       {/* Sticky Footer: Pre-Approval QBO Preview */}
-      {tx.readiness !== "cleared_in_qbo" &&
-        tx.readiness !== "undoing_qbo" &&
-        tx.readiness !== "partial_qbo_match_pending" && (
+      {transaction.readiness !== Readiness.Cleared &&
+        transaction.readiness !== InFlightStatus.Undoing &&
+        transaction.readiness !== Readiness.MatchPending && (
           <div className="border-t border-border bg-card/80 px-6 py-4">
             <div className="flex items-start gap-2 text-xs">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
@@ -836,15 +865,16 @@ function InspectorDrawerBody({
                   Before You Approve — What Will Happen in QuickBooks:
                 </p>
                 <p className="mt-0.5 min-h-[2lh] text-[11px] leading-relaxed text-muted-foreground">
-                  {tx.proposedAction === "match"
+                  {transaction.proposedAction === ActionType.Match
                     ? `Links this bank row to ${
-                        tx.matchCandidates.find((c) => c.id === tx.selectedMatchId)?.qboRef ??
-                        "selected QBO entry"
+                        transaction.matchCandidates.find(
+                          (c) => c.id === transaction.selectedMatchId,
+                        )?.qboRef ?? "selected QBO entry"
                       } (no duplicate created) & moves row to Categorized.`
-                    : tx.proposedAction === "split"
+                    : transaction.proposedAction === ActionType.Split
                       ? `Posts 1 balanced split (${splitLines.length} lines · $${formatMoney(splitSum)}) to QBO & clears bank row.`
-                      : `Creates 1 Expense under "${tx.proposedCategory}" ($${formatMoney(
-                          tx.amount,
+                      : `Creates 1 Expense under "${transaction.proposedCategory}" ($${formatMoney(
+                          transaction.amount,
                         )}) & moves row from For Review → Categorized.`}
                 </p>
               </div>
@@ -853,7 +883,7 @@ function InspectorDrawerBody({
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
               {routineCluster &&
                 routineCluster.cluster.rows.length > 1 &&
-                tx.proposedAction === "categorize" &&
+                transaction.proposedAction === ActionType.Categorize &&
                 onApproveCluster && (
                   <Button
                     variant="secondary"
@@ -871,7 +901,7 @@ function InspectorDrawerBody({
                 disabled={!canApproveNow && approveButtonState === "idle"}
                 loadingText="Posting to QBO"
                 successText="Cleared in QBO"
-                onClick={() => onApproveSingle(tx.id)}
+                onClick={() => onApproveSingle(transaction.id)}
                 className="w-full rounded-lg sm:w-auto"
               >
                 Approve &amp; Sync to QuickBooks

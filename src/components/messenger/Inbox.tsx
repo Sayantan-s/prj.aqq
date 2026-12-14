@@ -3,11 +3,12 @@
 import { MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { MessageAvatar } from "@/components/agents/message";
-import { formatSignedMoney } from "@/components/bank-feed/format";
-import { RelativeTime } from "@/components/bank-feed/relative-time";
+import { formatSignedMoney } from "@/lib/bank-feed/money";
+import { RelativeTime } from "@/components/shared/RelativeTime";
 import type { Conversation } from "@/lib/api";
+import { parseContact } from "@/lib/bank-feed/contact";
 import { cn } from "@/lib/utils";
-import { parseContact } from "./conversation";
+import { MessageSender, Readiness } from "@/lib/bank-feed/enums";
 import { InboxSkeleton } from "./skeletons";
 
 const FILTERS = {
@@ -21,7 +22,7 @@ const matches = (conversation: Conversation, filter: Filter) =>
   filter === "all" ||
   (filter === "unread"
     ? conversation.unreadCount > 0
-    : conversation.readiness === "waiting_on_client");
+    : conversation.readiness === Readiness.WaitingOnClient);
 
 interface InboxProps {
   conversations: Conversation[] | undefined;
@@ -137,7 +138,9 @@ function InboxRow({
                   : "text-muted-foreground",
             )}
           >
-            {typing ? "Typing…" : `${last?.sender === "accountant" ? "You: " : ""}${last?.text}`}
+            {typing
+              ? "Typing…"
+              : `${last?.sender === MessageSender.Accountant ? "You: " : ""}${last?.text}`}
           </span>
           {unread && (
             <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold text-white tabular-nums">

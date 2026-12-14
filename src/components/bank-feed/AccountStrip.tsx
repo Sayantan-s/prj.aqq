@@ -18,7 +18,8 @@ import { RefreshButton } from "@/components/motion/refresh-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/motion/tooltip";
 import type { Account } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { RelativeTime } from "./relative-time";
+import { AccountType, SyncStatus } from "@/lib/bank-feed/enums";
+import { RelativeTime } from "@/components/shared/RelativeTime";
 
 interface AccountStripProps {
   accounts: Account[];
@@ -41,7 +42,8 @@ export function AccountStrip({
   // Accounts with sync issues come first, as of when the strip opened. A recovered account keeps
   // its place: moving it would slide another card's Retry button under the pointer.
   const [issuesFirst] = useState(
-    () => new Set(accounts.filter((a) => a.syncStatus === "incomplete_pull").map((a) => a.id)),
+    () =>
+      new Set(accounts.filter((a) => a.syncStatus === SyncStatus.IncompletePull).map((a) => a.id)),
   );
   const sortedAccounts = useMemo(
     () =>
@@ -261,11 +263,11 @@ export function AccountStrip({
           <div className="flex items-stretch gap-3">
             {sortedAccounts.map((acc, index) => {
               const isRendered = index >= visibleRange.start && index <= visibleRange.end;
-              const isIncomplete = acc.syncStatus === "incomplete_pull";
+              const isIncomplete = acc.syncStatus === SyncStatus.IncompletePull;
               const isSelected = selectedAccountId === acc.id;
               const hasSelection = selectedAccountId !== "all";
               const isInactive = hasSelection && !isSelected;
-              const Icon = acc.type === "checking" ? Landmark : CreditCard;
+              const Icon = acc.type === AccountType.Checking ? Landmark : CreditCard;
               const gap = Math.max(0, acc.qboForReviewCount - acc.aqqruePulledCount);
 
               return (
@@ -362,7 +364,7 @@ export function AccountStrip({
                           <AnimatedBadge status="warning" size="sm">
                             {acc.aqqruePulledCount}/{acc.qboForReviewCount} Pulled
                           </AnimatedBadge>
-                        ) : acc.syncStatus === "no_new_rows" ? (
+                        ) : acc.syncStatus === SyncStatus.NoNewRows ? (
                           <AnimatedBadge status="neutral" size="sm">
                             No new rows
                           </AnimatedBadge>

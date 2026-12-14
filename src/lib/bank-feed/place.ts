@@ -1,21 +1,28 @@
+import { ViewMode } from "./enums";
+
 /*
  * Where the accountant is working: which client, view and account. The URL holds it, and a cookie
  * remembers the last one, so the bare address can send them back. Shared by the proxy, the page
  * and the browser.
  */
 
-const VIEWS = ["kanban", "table"] as const;
+const VIEWS = Object.values(ViewMode);
 
-export type ViewMode = (typeof VIEWS)[number];
+/** The account filter when no single account is picked. */
+export const ALL_ACCOUNTS = "all";
 
 export interface Place {
   client: string;
   view: ViewMode;
-  /** An account id, or "all". */
+  /** An account id, or `ALL_ACCOUNTS`. */
   account: string;
 }
 
-export const DEFAULT_PLACE: Place = { client: "acme", view: "kanban", account: "all" };
+export const DEFAULT_PLACE: Place = {
+  client: "acme",
+  view: ViewMode.Kanban,
+  account: ALL_ACCOUNTS,
+};
 
 export const LAST_PLACE_COOKIE = "aqqrue-last-place";
 

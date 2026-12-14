@@ -27,7 +27,8 @@ import {
   unwrap,
   type UpdateTransactionRequest,
 } from "@/lib/api";
-import type { FeedRow } from "./types";
+import { InFlightStatus, Readiness, SaveTiming } from "@/lib/bank-feed/enums";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 import { useRowEdits } from "./use-row-edits";
 
 type Busy = "syncing_to_qbo" | "undoing_qbo";
@@ -148,20 +149,22 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
   const report = useMutation(attachPayrollReportMutation());
   const reset = useMutation(resetDemoMutation());
 
-  const rows: FeedRow[] = (transactions.data ?? []).map((tx) => {
-    const draft = edits.drafts[tx.id];
+  const rows: FeedRow[] = (transactions.data ?? []).map((transaction) => {
+    const draft = edits.drafts[transaction.id];
     const row = {
-      ...tx,
+      ...transaction,
       ...draft,
       // The editor gives every line an id, though the API lets new ones omit it.
-      splitLines: (draft?.splitLines as SplitLine[] | undefined) ?? tx.splitLines,
-      userEdited: tx.userEdited || changesEntry(draft),
-      readiness: busy[tx.id] ?? tx.readiness,
+      splitLines: (draft?.splitLines as SplitLine[] | undefined) ?? transaction.splitLines,
+      userEdited: transaction.userEdited || changesEntry(draft),
+      readiness: busy[transaction.id] ?? transaction.readiness,
     };
     return {
       ...row,
       selectedForBulk:
-        !busy[tx.id] && tx.readiness === "ready" && (ticked[tx.id] ?? tx.suggestedForBulk),
+        !busy[transaction.id] &&
+        transaction.readiness === Readiness.Ready &&
+        (ticked[transaction.id] ?? transaction.suggestedForBulk),
     };
   });
 
@@ -198,7 +201,7 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
       (transactions.isLoadingError ? transactions.error : null),
     edit: edits.edit,
     editMany: (ids: string[], patch: Parameters<typeof edits.edit>[1]) => {
-      for (const id of ids) edits.edit(id, patch, "now");
+      for (const id of ids) edits.edit(id, patch, SaveTiming.Now);
     },
     save: edits.save,
 
@@ -224,7 +227,7 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
     },
 
     approve: (ids: string[]) =>
-      run(ids, "syncing_to_qbo", async () => {
+      run(ids, InFlightStatus.Syncing, async () => {
         const { data } = await approval.mutateAsync({ path, body: { transactionIds: ids } });
         showSaved(...data.results.map((r) => r.transaction));
         // So a row that is later undone doesn't come back already ticked.
@@ -234,21 +237,21 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
       }),
 
     finishMatch: (id: string) =>
-      run([id], "syncing_to_qbo", async () => {
+      run([id], InFlightStatus.Syncing, async () => {
         const { data } = await finish.mutateAsync(onRow(id));
         showSaved(data);
         return data;
       }),
 
     recheck: (id: string) =>
-      run([id], "syncing_to_qbo", async () => {
+      run([id], InFlightStatus.Syncing, async () => {
         const { data } = await recheck.mutateAsync(onRow(id));
         showSaved(data);
         return data;
       }),
 
     undo: (id: string, overwriteSyncToken?: string) =>
-      run([id], "undoing_qbo", async () => {
+      run([id], InFlightStatus.Undoing, async () => {
         const { data } = await undo.mutateAsync({ ...onRow(id), body: { overwriteSyncToken } });
         showSaved(data.transaction);
         return data;

@@ -1,15 +1,21 @@
 import { z } from "zod";
 import {
-  ACCOUNT_TYPES,
-  ACTION_TYPES,
-  CATEGORIES,
-  ERROR_CODES,
-  LOG_ACTORS,
-  QBO_CHECK_STATUSES,
-  QBO_ENTRY_FIELDS,
-  READINESS,
-  SYNC_STATUSES,
-} from "./constants";
+  AccountType,
+  ActionType,
+  ApprovalOutcome,
+  Category,
+  CorrectionStatus,
+  ErrorCode,
+  LogActor,
+  MessageSender,
+  QboCheckStatus,
+  QboEntryField,
+  Readiness,
+  SyncStatus,
+  UndoBlockReason,
+  UndoEffect,
+  UndoOutcome,
+} from "./enums";
 
 /*
  * Single source of truth for the API's shapes. The server validates with these schemas, and
@@ -24,10 +30,10 @@ const money = z.number().refine(hasCentPrecision, "Use at most 2 decimal places"
 const count = z.int().min(0);
 const timestamp = z.iso.datetime();
 
-export const categorySchema = z.enum(CATEGORIES).meta({ id: "Category" });
-export const actionTypeSchema = z.enum(ACTION_TYPES).meta({ id: "ActionType" });
-export const readinessSchema = z.enum(READINESS).meta({ id: "Readiness" });
-export const errorCodeSchema = z.enum(ERROR_CODES).meta({ id: "ErrorCode" });
+export const categorySchema = z.enum(Category).meta({ id: "Category" });
+export const actionTypeSchema = z.enum(ActionType).meta({ id: "ActionType" });
+export const readinessSchema = z.enum(Readiness).meta({ id: "Readiness" });
+export const errorCodeSchema = z.enum(ErrorCode).meta({ id: "ErrorCode" });
 
 export const clientSummarySchema = z
   .object({
@@ -59,11 +65,11 @@ export const accountSchema = z
     clientId: z.string(),
     name: z.string(),
     mask: z.string(),
-    type: z.enum(ACCOUNT_TYPES),
+    type: z.enum(AccountType),
     qboForReviewCount: count,
     aqqruePulledCount: count,
     lastCheckedAt: timestamp,
-    syncStatus: z.enum(SYNC_STATUSES),
+    syncStatus: z.enum(SyncStatus),
     faultReason: z.string().nullable(),
   })
   .meta({ id: "Account" });
@@ -93,7 +99,7 @@ export const splitLineSchema = z
 export const clientMessageSchema = z
   .object({
     id: z.string(),
-    sender: z.enum(["accountant", "client"]),
+    sender: z.enum(MessageSender),
     senderName: z.string(),
     timestamp,
     text: z.string(),
@@ -112,7 +118,7 @@ export const savedTaskSchema = z
 
 export const qboChangeSchema = z
   .object({
-    field: z.enum(QBO_ENTRY_FIELDS),
+    field: z.enum(QboEntryField),
     posted: z.string().describe("What Aqqrue posted"),
     current: z.string().describe("What QuickBooks has now"),
   })
@@ -120,11 +126,11 @@ export const qboChangeSchema = z
 
 export const undoBlockSchema = z
   .discriminatedUnion("reason", [
-    z.object({ reason: z.literal("reconciled"), statementEndDate: z.iso.date() }),
-    z.object({ reason: z.literal("period_closed"), closedThrough: z.iso.date() }),
-    z.object({ reason: z.literal("corrected"), entryId: z.string() }),
+    z.object({ reason: z.literal(UndoBlockReason.Reconciled), statementEndDate: z.iso.date() }),
+    z.object({ reason: z.literal(UndoBlockReason.PeriodClosed), closedThrough: z.iso.date() }),
+    z.object({ reason: z.literal(UndoBlockReason.Corrected), entryId: z.string() }),
     z.object({
-      reason: z.literal("edited_in_qbo"),
+      reason: z.literal(UndoBlockReason.EditedInQbo),
       syncToken: z.string().describe("The QuickBooks version these changes were read from"),
       editedBy: z.string(),
       editedAt: timestamp,
@@ -135,7 +141,7 @@ export const undoBlockSchema = z
 
 export const correctionSchema = z
   .object({
-    status: z.enum(["draft", "posted"]),
+    status: z.enum(CorrectionStatus),
     date: z.iso.date().describe("Always in an open period"),
     fromCategory: categorySchema,
     toCategory: categorySchema,
@@ -175,7 +181,7 @@ export const transactionSchema = z
     askedAt: timestamp.nullable(),
     qboEntryId: z.string().nullable(),
     qboBankRowCleared: z.boolean(),
-    qboCheckStatus: z.enum(QBO_CHECK_STATUSES).nullable(),
+    qboCheckStatus: z.enum(QboCheckStatus).nullable(),
     qboSyncNote: z.string().nullable(),
     undoBlock: undoBlockSchema
       .nullable()
@@ -191,7 +197,7 @@ export const syncLogSchema = z
     id: z.string(),
     clientId: z.string(),
     timestamp,
-    actor: z.enum(LOG_ACTORS),
+    actor: z.enum(LogActor),
     title: z.string(),
     detail: z.string(),
   })
@@ -269,7 +275,7 @@ export const approvalResultSchema = z
     results: z.array(
       z.object({
         transactionId: z.string(),
-        outcome: z.enum(["cleared", "match_pending"]),
+        outcome: z.enum(ApprovalOutcome),
         transaction: transactionSchema,
       }),
     ),
@@ -313,8 +319,8 @@ export const conversationSchema = z
 
 export const undoResultSchema = z
   .object({
-    outcome: z.enum(["undone", "blocked", "edited_in_qbo"]),
-    effect: z.enum(["entry_voided", "match_removed"]).nullable().describe("Null unless undone"),
+    outcome: z.enum(UndoOutcome),
+    effect: z.enum(UndoEffect).nullable().describe("Null unless undone"),
     transaction: transactionSchema.describe("`undoBlock` holds the reason when it wasn't undone"),
   })
   .meta({ id: "UndoResult" });
@@ -370,9 +376,6 @@ export const apiFailureSchema = z
 export const apiSuccessSchema = <T extends z.ZodType>(data: T) =>
   z.object({ success: z.literal(true), data, error: z.null(), requestId: z.string() });
 
-export type Category = z.output<typeof categorySchema>;
-export type Readiness = z.output<typeof readinessSchema>;
-export type ErrorCode = z.output<typeof errorCodeSchema>;
 export type ErrorDetail = z.output<typeof errorDetailSchema>;
 export type ClientSummary = z.output<typeof clientSummarySchema>;
 export type Account = z.output<typeof accountSchema>;

@@ -22,7 +22,8 @@ import type { ButtonState } from "@/components/motion/button/stateful";
 import { CommandPalette, type CommandItem } from "@/components/motion/command-palette";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { TooltipProvider } from "@/components/motion/tooltip";
-import { parseContact, type Topic, toTopic } from "@/components/messenger/conversation";
+import { type Topic, toTopic } from "@/components/messenger/conversation";
+import { parseContact } from "@/lib/bank-feed/contact";
 import { Messenger } from "@/components/messenger/Messenger";
 import {
   type ApiFailure,
@@ -33,17 +34,24 @@ import {
   type ListConversationsResponse,
   unwrap,
 } from "@/lib/api";
-import { ERROR_STATUS } from "@/lib/bank-feed/constants";
-import { DEFAULT_PLACE, type Place, type ViewMode } from "@/lib/bank-feed/place";
+import { ERROR_STATUS } from "@/lib/bank-feed/error-status";
+import { DEFAULT_PLACE, type Place } from "@/lib/bank-feed/place";
 import { buildRoutineClusters, findRoutineCluster } from "@/lib/bank-feed/routine-clusters";
 import { cn } from "@/lib/utils";
+import {
+  ApprovalOutcome,
+  ErrorCode,
+  UndoEffect,
+  UndoOutcome,
+  ViewMode,
+} from "@/lib/bank-feed/enums";
 import { AccountStrip } from "./AccountStrip";
 import { FeedTable, type TableTab } from "./FeedTable";
-import { formatMoney } from "./format";
+import { formatMoney } from "@/lib/bank-feed/money";
 import { InspectorDrawer } from "./InspectorDrawer";
 import { KanbanBoard } from "./KanbanBoard";
 import { SyncLogDrawer } from "./SyncLogDrawer";
-import { CountSlot, SkeletonBlock, SkeletonText } from "./Skeleton";
+import { CountSlot, SkeletonBlock, SkeletonText } from "@/components/shared/Skeleton";
 import { AccountStripSkeleton, ClientListSkeleton, KanbanSkeleton } from "./skeletons";
 import type { UndoActions } from "./UndoPanel";
 import { useBankFeed } from "./use-bank-feed";
@@ -58,7 +66,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   const { client: activeClientId, view: viewMode, account: selectedAccountId } = place;
 
   // Only for this visit. `place` is what is remembered for the next one.
-  const [openRow, setOpenRow] = useState<{ clientId: string; txId: string } | null>(null);
+  const [openRow, setOpenRow] = useState<{ clientId: string; transactionId: string } | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -68,12 +76,13 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   const [tableRun, setTableRun] = useState(0);
 
   // Back can change the client under an open row, which belongs to the one being left.
-  const openTxId = openRow?.clientId === activeClientId ? openRow.txId : null;
-  const drawerOpen = openTxId !== null;
+  const openTransactionId = openRow?.clientId === activeClientId ? openRow.transactionId : null;
+  const drawerOpen = openTransactionId !== null;
   // The drawer keeps showing its row while it closes.
-  const [lastTxId, setLastTxId] = useState(openTxId);
-  if (openTxId && openTxId !== lastTxId) setLastTxId(openTxId);
-  const selectedTxId = openTxId ?? lastTxId;
+  const [lastTransactionId, setLastTransactionId] = useState(openTransactionId);
+  if (openTransactionId && openTransactionId !== lastTransactionId)
+    setLastTransactionId(openTransactionId);
+  const selectedTransactionId = openTransactionId ?? lastTransactionId;
   // A chat with no messages yet isn't on the server, so keep what it was opened about.
   const [openedTopic, setOpenedTopic] = useState<Topic | null>(null);
 
@@ -102,13 +111,13 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   const activeClient = clients.find((c) => c.id === activeClientId);
   const feed = useBankFeed(activeClientId, showFailure);
 
-  const accountFilteredTxs =
+  const accountFilteredTransactions =
     selectedAccountId === "all"
       ? feed.rows
       : feed.rows.filter((t) => t.accountId === selectedAccountId);
-  const selectedTx = feed.rows.find((t) => t.id === selectedTxId) ?? null;
-  const routineClusters = buildRoutineClusters(accountFilteredTxs);
-  const activeRoutineCluster = findRoutineCluster(routineClusters, selectedTxId);
+  const selectedTransaction = feed.rows.find((t) => t.id === selectedTransactionId) ?? null;
+  const routineClusters = buildRoutineClusters(accountFilteredTransactions);
+  const activeRoutineCluster = findRoutineCluster(routineClusters, selectedTransactionId);
 
   const chatRow = feed.rows.find((t) => t.id === chatId);
   const chatTopic =
@@ -119,10 +128,10 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         : null;
 
   // Saves the row being left however that happens: closing it, opening another, or changing client.
-  const saveRow = useEffectEvent((txId: string) => void feed.save(txId));
+  const saveRow = useEffectEvent((transactionId: string) => void feed.save(transactionId));
   useEffect(() => {
-    if (openTxId) return () => saveRow(openTxId);
-  }, [openTxId]);
+    if (openTransactionId) return () => saveRow(openTransactionId);
+  }, [openTransactionId]);
 
   // An old link or a long absence can point at something that is gone.
   const clientGone = clientsQuery.isSuccess && !activeClient;
@@ -131,7 +140,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     feedLoaded &&
     selectedAccountId !== "all" &&
     !feed.accounts.some((a) => a.id === selectedAccountId);
-  const rowGone = feedLoaded && drawerOpen && !selectedTx;
+  const rowGone = feedLoaded && drawerOpen && !selectedTransaction;
   const leaveGonePlace = useEffectEvent(() => {
     if (clientGone) go({ client: DEFAULT_PLACE.client }, { replace: true });
     else
@@ -151,15 +160,16 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     go({ client: clientId, account: "all" });
   };
 
-  const handleOpenRow = (clientId: string, txId: string) => {
+  const handleOpenRow = (clientId: string, transactionId: string) => {
     go({ client: clientId });
-    setOpenRow({ clientId, txId });
+    setOpenRow({ clientId, transactionId });
     setChatOpen(false);
-    dismissToast(replyToastId(txId));
-    dismissToast(matchToastId(txId));
-    dismissToast(`undo-${txId}`);
+    dismissToast(replyToastId(transactionId));
+    dismissToast(matchToastId(transactionId));
+    dismissToast(`undo-${transactionId}`);
   };
-  const handleOpenTxDrawer = (txId: string) => handleOpenRow(activeClientId, txId);
+  const handleOpenTransactionDrawer = (transactionId: string) =>
+    handleOpenRow(activeClientId, transactionId);
 
   const handleOpenChat = (topic: Topic) => {
     dismissToast(replyToastId(topic.transactionId));
@@ -168,8 +178,8 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     setChatId(topic.transactionId);
     setChatOpen(true);
   };
-  const handleAskClient = (txId: string) => {
-    const row = feed.rows.find((t) => t.id === txId);
+  const handleAskClient = (transactionId: string) => {
+    const row = feed.rows.find((t) => t.id === transactionId);
     if (row && activeClient) handleOpenChat(toTopic(row, activeClient));
   };
 
@@ -194,14 +204,14 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   };
 
   /** New rows are first in the table, unless a tab, search, sort or scroll is hiding them. */
-  const handleShowNewRows = (clientId: string, accountId: string, txIds: string[]) => {
+  const handleShowNewRows = (clientId: string, accountId: string, transactionIds: string[]) => {
     closeDrawer();
     setLogOpen(false);
     setTableTab("all");
     setTableSearch("");
     setTableRun((run) => run + 1);
-    go({ client: clientId, view: "table", account: accountId });
-    feed.highlightNew(txIds);
+    go({ client: clientId, view: ViewMode.Table, account: accountId });
+    feed.highlightNew(transactionIds);
   };
 
   const handleRetryAccountPull = async (accountId: string) => {
@@ -230,28 +240,30 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     });
   };
 
-  const handleProvidePayrollReport = async (txId: string) => {
-    const tx = await feed.attachReport(txId);
-    if (!tx) return;
+  const handleProvidePayrollReport = async (transactionId: string) => {
+    const transaction = await feed.attachReport(transactionId);
+    if (!transaction) return;
     showToast({
       status: "success",
-      title: `${tx.cleanMerchant} CSV parsed via Saved Task`,
-      description: `${tx.splitLines.length} split lines balanced ($${formatMoney(tx.amount)}). Ready to approve & sync.`,
+      title: `${transaction.cleanMerchant} CSV parsed via Saved Task`,
+      description: `${transaction.splitLines.length} split lines balanced ($${formatMoney(transaction.amount)}). Ready to approve & sync.`,
     });
   };
 
-  const handleApprove = async (txIds: string[], isBatch = false) => {
-    if (txIds.length === 0) return false;
+  const handleApprove = async (transactionIds: string[], isBatch = false) => {
+    if (transactionIds.length === 0) return false;
     const clientId = activeClientId;
     if (isBatch) setBatchSyncState("loading");
-    const result = await feed.approve(txIds);
+    const result = await feed.approve(transactionIds);
     if (isBatch) {
       setBatchSyncState(result && result.matchPendingCount === 0 ? "success" : "error");
       window.setTimeout(() => setBatchSyncState("idle"), 1800);
     }
     if (!result) return false;
 
-    const stuck = result.results.find((r) => r.outcome === "match_pending")?.transaction;
+    const stuck = result.results.find(
+      (r) => r.outcome === ApprovalOutcome.MatchPending,
+    )?.transaction;
     if (stuck) {
       showToast({
         id: matchToastId(stuck.id),
@@ -272,66 +284,66 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     return true;
   };
 
-  const handleFinishMatchingQbo = async (txId: string) => {
-    const tx = await feed.finishMatch(txId);
-    if (!tx) return false;
-    dismissToast(matchToastId(txId));
+  const handleFinishMatchingQbo = async (transactionId: string) => {
+    const transaction = await feed.finishMatch(transactionId);
+    if (!transaction) return false;
+    dismissToast(matchToastId(transactionId));
     showToast({
       status: "success",
       title: "Bank-feed match completed",
-      description: `${tx.cleanMerchant} linked to ${tx.qboEntryId} and moved to Categorized.`,
+      description: `${transaction.cleanMerchant} linked to ${transaction.qboEntryId} and moved to Categorized.`,
     });
     closeDrawer();
     return true;
   };
 
-  const handleRecheckQboStatus = async (txId: string) => {
-    const tx = await feed.recheck(txId);
-    if (!tx) return false;
+  const handleRecheckQboStatus = async (transactionId: string) => {
+    const transaction = await feed.recheck(transactionId);
+    if (!transaction) return false;
     showToast({
       status: "success",
       title: "QBO clearance confirmed",
-      description: `${tx.qboEntryId} is verified in QBO Categorized (no duplicate posted).`,
+      description: `${transaction.qboEntryId} is verified in QBO Categorized (no duplicate posted).`,
     });
     closeDrawer();
     return true;
   };
 
-  const handleUndoSync = async (txId: string, overwriteSyncToken?: string) => {
+  const handleUndoSync = async (transactionId: string, overwriteSyncToken?: string) => {
     const clientId = activeClientId;
-    const result = await feed.undo(txId, overwriteSyncToken);
+    const result = await feed.undo(transactionId, overwriteSyncToken);
     if (!result) return;
-    if (result.outcome === "undone") {
+    if (result.outcome === UndoOutcome.Undone) {
       showToast({
         status: "info",
         title: "Undo confirmed by QuickBooks",
         description:
-          result.effect === "match_removed"
+          result.effect === UndoEffect.MatchRemoved
             ? "Bank row unmatched; the existing QuickBooks entry was left alone. Returned to Ready."
             : "Bank row unmatched and entry voided in QBO. Returned to Ready.",
       });
       return;
     }
     // The drawer already shows the reason, and a toast would cover its buttons.
-    if (drawerOpen && selectedTxId === txId) return;
+    if (drawerOpen && selectedTransactionId === transactionId) return;
     const { cleanMerchant, qboEntryId } = result.transaction;
     showToast({
-      id: `undo-${txId}`,
+      id: `undo-${transactionId}`,
       status: "error",
       title: `${cleanMerchant} wasn't undone`,
       description:
-        result.outcome === "edited_in_qbo"
+        result.outcome === UndoOutcome.EditedInQbo
           ? `${qboEntryId} was edited in QuickBooks. Review the changes first.`
           : `${qboEntryId} is locked in QuickBooks. Nothing was changed.`,
       duration: 8000,
-      action: { label: "Review →", onClick: () => handleOpenRow(clientId, txId) },
+      action: { label: "Review →", onClick: () => handleOpenRow(clientId, transactionId) },
     });
   };
 
   const undoActions: UndoActions = {
     undo: handleUndoSync,
-    acceptQboVersion: async (txId, syncToken) => {
-      const result = await feed.acceptQboVersion(txId, syncToken);
+    acceptQboVersion: async (transactionId, syncToken) => {
+      const result = await feed.acceptQboVersion(transactionId, syncToken);
       if (!result) return;
       showToast(
         result.accepted
@@ -349,13 +361,13 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     },
     saveCorrection: feed.saveCorrection,
     discardCorrection: feed.discardCorrection,
-    approveCorrection: async (txId) => {
-      const tx = await feed.approveCorrection(txId);
-      if (!tx?.correction) return;
+    approveCorrection: async (transactionId) => {
+      const transaction = await feed.approveCorrection(transactionId);
+      if (!transaction?.correction) return;
       showToast({
         status: "success",
-        title: `Correction posted (${tx.correction.qboEntryId})`,
-        description: `$${formatMoney(tx.correction.amount)} moved to ${tx.correction.toCategory}. The original entry is unchanged.`,
+        title: `Correction posted (${transaction.correction.qboEntryId})`,
+        description: `$${formatMoney(transaction.correction.amount)} moved to ${transaction.correction.toCategory}. The original entry is unchanged.`,
       });
     },
   };
@@ -364,7 +376,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     if (!(await feed.reset())) return;
     go(DEFAULT_PLACE);
     setOpenRow(null);
-    setLastTxId(null);
+    setLastTransactionId(null);
     setChatId(null);
     setChatOpen(false);
     setOpenedTopic(null);
@@ -496,7 +508,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       <div
         className={cn(
           "bg-background text-foreground",
-          viewMode === "table"
+          viewMode === ViewMode.Table
             ? "flex min-h-screen flex-col md:h-screen md:overflow-hidden"
             : "min-h-screen",
         )}
@@ -576,7 +588,8 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                     className="h-7 rounded-md px-2.5 py-0 text-xs"
                     indicatorClassName="rounded-md!"
                   >
-                    Feed Table <CountSlot value={accountFilteredTxs.length} loading={isLoading} />
+                    Feed Table{" "}
+                    <CountSlot value={accountFilteredTransactions.length} loading={isLoading} />
                   </TabsTrigger>
                 </TabsList>
               </Tabs>
@@ -598,7 +611,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         <main
           className={cn(
             "mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-6",
-            viewMode === "table" && "min-h-0 flex-1",
+            viewMode === ViewMode.Table && "min-h-0 flex-1",
           )}
         >
           {loadFailure ? (
@@ -623,7 +636,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                 )}
               </div>
 
-              {viewMode === "kanban" ? (
+              {viewMode === ViewMode.Kanban ? (
                 isLoading ? (
                   <KanbanSkeleton stats={activeClient?.stats} />
                 ) : (
@@ -633,10 +646,10 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                     clientName={activeClient.name}
                     accounts={feed.accounts}
                     selectedAccountId={selectedAccountId}
-                    transactions={accountFilteredTxs}
-                    selectedTxId={selectedTxId}
+                    transactions={accountFilteredTransactions}
+                    selectedTransactionId={selectedTransactionId}
                     batchSyncState={batchSyncState}
-                    onOpenTxDrawer={handleOpenTxDrawer}
+                    onOpenTransactionDrawer={handleOpenTransactionDrawer}
                     onRetryAccountPull={(id) =>
                       // A failure has already been shown as a toast.
                       handleRetryAccountPull(id).then(
@@ -650,7 +663,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                     onRecheckQboStatus={handleRecheckQboStatus}
                     onAskClient={handleAskClient}
                     onUndoSync={(id) => void handleUndoSync(id)}
-                    onSwitchToTable={() => go({ view: "table" })}
+                    onSwitchToTable={() => go({ view: ViewMode.Table })}
                   />
                 )
               ) : (
@@ -663,12 +676,12 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                   onQueryChange={setTableSearch}
                   accounts={feed.accounts}
                   selectedAccountId={selectedAccountId}
-                  transactions={accountFilteredTxs}
-                  selectedTxId={selectedTxId}
+                  transactions={accountFilteredTransactions}
+                  selectedTransactionId={selectedTransactionId}
                   newRowIds={feed.newRowIds}
                   justArrivedRowIds={feed.justArrivedRowIds}
                   batchSyncState={batchSyncState}
-                  onOpenTxDrawer={handleOpenTxDrawer}
+                  onOpenTransactionDrawer={handleOpenTransactionDrawer}
                   onRetryAccountPull={handleRetryAccountPull}
                   onToggleBulk={(id, checked) => feed.tick([id], checked)}
                   onToggleSelectAllReady={feed.tick}
@@ -681,14 +694,14 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
 
         {/* Slide-Over Inspector Drawer (shared by Kanban & Table) */}
         <InspectorDrawer
-          tx={selectedTx}
-          account={feed.accounts.find((a) => a.id === selectedTx?.accountId)}
+          transaction={selectedTransaction}
+          account={feed.accounts.find((a) => a.id === selectedTransaction?.accountId)}
           clientContactName={activeClient?.contactName ?? "Client"}
           open={drawerOpen}
           onOpenChange={(open) => !open && closeDrawer()}
           onEdit={feed.edit}
           routineCluster={activeRoutineCluster}
-          onSelectClusterRow={handleOpenTxDrawer}
+          onSelectClusterRow={handleOpenTransactionDrawer}
           onApplyToCluster={(ids, patch, label) => {
             feed.editMany(ids, patch);
             showToast({
@@ -710,9 +723,9 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         <SyncLogDrawer
           open={logOpen}
           onOpenChange={setLogOpen}
-          onOpenTxDrawer={(txId) => {
+          onOpenTransactionDrawer={(transactionId) => {
             setLogOpen(false);
-            handleOpenTxDrawer(txId);
+            handleOpenTransactionDrawer(transactionId);
           }}
           clientName={activeClient?.name ?? ""}
           accounts={feed.accounts}
@@ -852,7 +865,7 @@ function FeedError({
         <Button size="sm" onClick={onRetry} className="rounded-lg">
           Try again
         </Button>
-        {failure.error.code === "STATE_UNREADABLE" && (
+        {failure.error.code === ErrorCode.StateUnreadable && (
           <Button size="sm" variant="outline" onClick={onReset} className="rounded-lg">
             Reset demo
           </Button>

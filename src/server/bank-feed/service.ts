@@ -1,16 +1,29 @@
 import {
   type Account,
-  type Category,
   type ClientSummary,
   type Conversation,
-  type ErrorCode,
   type QboChange,
-  type Readiness,
   type SyncLog,
   toCents,
   type UndoBlock,
   type UpdateTransactionRequest,
 } from "@/lib/bank-feed/contracts";
+import {
+  ErrorCode,
+  Readiness,
+  ActionType,
+  ApprovalOutcome,
+  Category,
+  CorrectionStatus,
+  LogActor,
+  MessageSender,
+  QboCheckStatus,
+  QboEntryField,
+  SyncStatus,
+  UndoBlockReason,
+  UndoEffect,
+  UndoOutcome,
+} from "@/lib/bank-feed/enums";
 import { ApiException } from "../errors";
 import {
   LATENCY_MS,
@@ -28,6 +41,7 @@ import {
   type StoredTransaction,
 } from "./seed";
 import { CLIENT_PROFILES } from "./seed-data";
+import { InjectedFault } from "./seed-types";
 import { store } from "./store";
 
 // ---- Helpers ----
@@ -37,29 +51,33 @@ const formatMoney = (amount: number) =>
 
 function requireClient(clientId: string) {
   const client = CLIENT_PROFILES.find((c) => c.id === clientId);
-  if (!client) throw new ApiException("NOT_FOUND", `Client "${clientId}" was not found.`);
+  if (!client) throw new ApiException(ErrorCode.NotFound, `Client "${clientId}" was not found.`);
   return client;
 }
 
 function requireAccount(state: DemoState, clientId: string, accountId: string): Account {
   requireClient(clientId);
   const account = state.accounts.find((a) => a.clientId === clientId && a.id === accountId);
-  if (!account) throw new ApiException("NOT_FOUND", `Account "${accountId}" was not found.`);
+  if (!account) throw new ApiException(ErrorCode.NotFound, `Account "${accountId}" was not found.`);
   return account;
 }
 
 function requireTransaction(state: DemoState, id: string): StoredTransaction {
-  const tx = state.transactions.find((t) => t.id === id);
-  if (!tx) throw new ApiException("NOT_FOUND", `Transaction "${id}" was not found.`);
-  return tx;
+  const transaction = state.transactions.find((t) => t.id === id);
+  if (!transaction)
+    throw new ApiException(ErrorCode.NotFound, `Transaction "${id}" was not found.`);
+  return transaction;
 }
 
 function invalidState(message: string) {
-  return new ApiException("INVALID_STATE", message);
+  return new ApiException(ErrorCode.InvalidState, message);
 }
 
-function requireEditable(tx: StoredTransaction) {
-  if (tx.readiness === "cleared_in_qbo" || tx.readiness === "partial_qbo_match_pending") {
+function requireEditable(transaction: StoredTransaction) {
+  if (
+    transaction.readiness === Readiness.Cleared ||
+    transaction.readiness === Readiness.MatchPending
+  ) {
     throw invalidState("This transaction is already in QuickBooks, so it can't be changed.");
   }
 }
@@ -84,7 +102,7 @@ async function updateAfter<T>(ms: number, mutate: (draft: DemoState) => T) {
   await new Promise((resolve) => setTimeout(resolve, ms));
   return store.update((draft) => {
     if (draft.seedId !== seedId) {
-      throw new ApiException("DEMO_RESET", "The demo was reset while this was running.");
+      throw new ApiException(ErrorCode.DemoReset, "The demo was reset while this was running.");
     }
     return mutate(draft);
   });
@@ -92,9 +110,9 @@ async function updateAfter<T>(ms: number, mutate: (draft: DemoState) => T) {
 
 // ---- Client replies ----
 
-function deliverReply(state: DemoState, tx: StoredTransaction, timestamp: string) {
-  const client = requireClient(tx.clientId);
-  const { text, suggestion } = scriptedReply(tx);
+function deliverReply(state: DemoState, transaction: StoredTransaction, timestamp: string) {
+  const client = requireClient(transaction.clientId);
+  const { text, suggestion } = scriptedReply(transaction);
   const message = {
     id: crypto.randomUUID(),
     sender: "client" as const,
@@ -102,31 +120,32 @@ function deliverReply(state: DemoState, tx: StoredTransaction, timestamp: string
     timestamp,
     text,
   };
-  const asked = tx.pendingReply;
-  tx.pendingReply = null;
-  tx.clientMessages.push(message);
-  tx.unreadReplies += 1;
+  const asked = transaction.pendingReply;
+  transaction.pendingReply = null;
+  transaction.clientMessages.push(message);
+  transaction.unreadReplies += 1;
   state.inbox.push({
     clientId: client.id,
     clientName: client.name,
-    transactionId: tx.id,
-    merchant: tx.cleanMerchant,
+    transactionId: transaction.id,
+    merchant: transaction.cleanMerchant,
     message,
   });
   addLog(
     state,
     client.id,
-    "accountant",
+    LogActor.Accountant,
     `Client Replied (${client.name})`,
     `${client.contactName}: "${text}"`,
   );
 
   // The accountant may have moved the row on while the reply was coming. Keep their work.
-  if (tx.readiness !== "waiting_on_client") return;
-  tx.readiness = "client_replied";
+  if (transaction.readiness !== Readiness.WaitingOnClient) return;
+  transaction.readiness = Readiness.ClientReplied;
   if (!suggestion) return;
-  if (!asked || asked.category === tx.proposedCategory) tx.proposedCategory = suggestion.category;
-  if (!asked || asked.memo === tx.memo) tx.memo = suggestion.memo;
+  if (!asked || asked.category === transaction.proposedCategory)
+    transaction.proposedCategory = suggestion.category;
+  if (!asked || asked.memo === transaction.memo) transaction.memo = suggestion.memo;
 }
 
 /** Reads the state, first delivering any reply whose time has come. */
@@ -134,15 +153,17 @@ async function readState() {
   const now = new Date().toISOString();
   const due = (state: DemoState) =>
     state.transactions
-      .flatMap((tx) =>
-        tx.pendingReply && tx.pendingReply.dueAt <= now ? [{ tx, at: tx.pendingReply.dueAt }] : [],
+      .flatMap((transaction) =>
+        transaction.pendingReply && transaction.pendingReply.dueAt <= now
+          ? [{ transaction, at: transaction.pendingReply.dueAt }]
+          : [],
       )
       .toSorted((a, b) => a.at.localeCompare(b.at));
 
   const state = await store.read();
   if (due(state).length === 0) return state;
   return store.update((draft) => {
-    for (const { tx, at } of due(draft)) deliverReply(draft, tx, at);
+    for (const { transaction, at } of due(draft)) deliverReply(draft, transaction, at);
     return draft;
   });
 }
@@ -160,43 +181,45 @@ export async function listIncomingMessages(after?: string) {
   return {
     cursor: `${seedId}:${inbox.length}`,
     messages: inbox.slice(seen),
-    typingTransactionIds: transactions.flatMap((tx) =>
-      tx.pendingReply && tx.pendingReply.dueAt <= typingBy ? [tx.id] : [],
+    typingTransactionIds: transactions.flatMap((transaction) =>
+      transaction.pendingReply && transaction.pendingReply.dueAt <= typingBy
+        ? [transaction.id]
+        : [],
     ),
   };
 }
 
-function toConversation(tx: StoredTransaction): Conversation {
-  const client = requireClient(tx.clientId);
+function toConversation(transaction: StoredTransaction): Conversation {
+  const client = requireClient(transaction.clientId);
   return {
-    transactionId: tx.id,
+    transactionId: transaction.id,
     clientId: client.id,
     clientName: client.name,
     contactName: client.contactName,
-    merchant: tx.cleanMerchant,
-    amount: tx.amount,
-    date: tx.date,
-    readiness: tx.readiness,
-    proposedAction: tx.proposedAction,
-    proposedCategory: tx.proposedCategory,
-    messages: tx.clientMessages,
-    unreadCount: tx.unreadReplies,
+    merchant: transaction.cleanMerchant,
+    amount: transaction.amount,
+    date: transaction.date,
+    readiness: transaction.readiness,
+    proposedAction: transaction.proposedAction,
+    proposedCategory: transaction.proposedCategory,
+    messages: transaction.clientMessages,
+    unreadCount: transaction.unreadReplies,
   };
 }
 
 export async function listConversations() {
   const latest = (c: Conversation) => c.messages.at(-1)?.timestamp ?? "";
   return (await readState()).transactions
-    .filter((tx) => tx.clientMessages.length > 0)
+    .filter((transaction) => transaction.clientMessages.length > 0)
     .map(toConversation)
     .toSorted((a, b) => latest(b).localeCompare(latest(a)));
 }
 
 export function markConversationRead(id: string) {
   return store.update((state) => {
-    const tx = requireTransaction(state, id);
-    tx.unreadReplies = 0;
-    return toConversation(tx);
+    const transaction = requireTransaction(state, id);
+    transaction.unreadReplies = 0;
+    return toConversation(transaction);
   });
 }
 
@@ -214,20 +237,22 @@ export async function listClients(): Promise<ClientSummary[]> {
         pulledCount: accounts.reduce((sum, a) => sum + a.aqqruePulledCount, 0),
         qboForReviewCount: accounts.reduce((sum, a) => sum + a.qboForReviewCount, 0),
         accountCount: accounts.length,
-        incompleteAccountCount: accounts.filter((a) => a.syncStatus === "incomplete_pull").length,
-        matchChoiceCount: count("needs_choice"),
-        qboFaultCount: count("partial_qbo_match_pending"),
+        incompleteAccountCount: accounts.filter((a) => a.syncStatus === SyncStatus.IncompletePull)
+          .length,
+        matchChoiceCount: count(Readiness.NeedsChoice),
+        qboFaultCount: count(Readiness.MatchPending),
         clearedCount: rows.filter((t) => t.qboBankRowCleared).length,
         needsInputCount: rows.filter(
           (t) =>
-            t.readiness === "waiting_on_client" ||
-            (t.readiness === "missing_document" && t.proposedAction !== "split"),
+            t.readiness === Readiness.WaitingOnClient ||
+            (t.readiness === Readiness.MissingDocument && t.proposedAction !== ActionType.Split),
         ).length,
-        waitingCount: count("waiting_on_client"),
-        unreadReplyCount: count("client_replied"),
-        correctionDraftCount: rows.filter((t) => t.correction?.status === "draft").length,
+        waitingCount: count(Readiness.WaitingOnClient),
+        unreadReplyCount: count(Readiness.ClientReplied),
+        correctionDraftCount: rows.filter((t) => t.correction?.status === CorrectionStatus.Draft)
+          .length,
       },
-      nextReplyTransactionId: rows.find((t) => t.readiness === "client_replied")?.id ?? null,
+      nextReplyTransactionId: rows.find((t) => t.readiness === Readiness.ClientReplied)?.id ?? null,
     };
   });
 }
@@ -264,58 +289,78 @@ export async function getTransaction(id: string) {
 // ---- Review ----
 
 /** Works out readiness after an edit. Confidence is deliberately not an input. */
-function readinessAfterEdit(tx: StoredTransaction, patch: UpdateTransactionRequest): Readiness {
+function readinessAfterEdit(
+  transaction: StoredTransaction,
+  patch: UpdateTransactionRequest,
+): Readiness {
   // A row in a client conversation stays there; approval checks its match and split itself.
-  if (tx.readiness === "waiting_on_client" || tx.readiness === "client_replied") {
-    return tx.readiness;
+  if (
+    transaction.readiness === Readiness.WaitingOnClient ||
+    transaction.readiness === Readiness.ClientReplied
+  ) {
+    return transaction.readiness;
   }
-  if (tx.proposedAction === "match") return tx.selectedMatchId ? "ready" : "needs_choice";
+  if (transaction.proposedAction === ActionType.Match)
+    return transaction.selectedMatchId ? Readiness.Ready : Readiness.NeedsChoice;
 
-  if (tx.proposedAction === "split") {
-    if (tx.savedTask && !tx.reportAttached) return "missing_document";
-    if (tx.readiness !== "missing_document") return "ready";
-    const explained = tx.splitLines.every((line) => line.category !== "Uncategorized Expense");
-    return explained ? "ready" : "missing_document";
+  if (transaction.proposedAction === ActionType.Split) {
+    if (transaction.savedTask && !transaction.reportAttached) return Readiness.MissingDocument;
+    if (transaction.readiness !== Readiness.MissingDocument) return Readiness.Ready;
+    const explained = transaction.splitLines.every(
+      (line) => line.category !== Category.Uncategorized,
+    );
+    return explained ? Readiness.Ready : Readiness.MissingDocument;
   }
 
-  const uncategorized = tx.proposedCategory === "Uncategorized Expense";
-  if (tx.readiness === "needs_choice") return uncategorized ? "missing_document" : "ready";
+  const uncategorized = transaction.proposedCategory === Category.Uncategorized;
+  if (transaction.readiness === Readiness.NeedsChoice)
+    return uncategorized ? Readiness.MissingDocument : Readiness.Ready;
   // Only choosing a category supplies the missing information; editing a memo does not.
-  if (tx.readiness === "missing_document" && patch.proposedCategory && !uncategorized) {
-    return "ready";
+  if (
+    transaction.readiness === Readiness.MissingDocument &&
+    patch.proposedCategory &&
+    !uncategorized
+  ) {
+    return Readiness.Ready;
   }
-  return tx.readiness;
+  return transaction.readiness;
 }
 
 export function updateTransaction(id: string, patch: UpdateTransactionRequest) {
   return store.update((state) => {
-    const tx = requireTransaction(state, id);
-    requireEditable(tx);
+    const transaction = requireTransaction(state, id);
+    requireEditable(transaction);
 
     const { splitLines, selectedMatchId } = patch;
-    if (selectedMatchId && !tx.matchCandidates.some((c) => c.id === selectedMatchId)) {
-      throw new ApiException("INVALID_REQUEST", "That match isn't one of this row's candidates.");
+    if (selectedMatchId && !transaction.matchCandidates.some((c) => c.id === selectedMatchId)) {
+      throw new ApiException(
+        ErrorCode.InvalidRequest,
+        "That match isn't one of this row's candidates.",
+      );
     }
 
-    tx.proposedAction = patch.proposedAction ?? tx.proposedAction;
-    tx.proposedCategory = patch.proposedCategory ?? tx.proposedCategory;
-    tx.vendorName = patch.vendorName ?? tx.vendorName;
-    tx.memo = patch.memo ?? tx.memo;
-    tx.rememberRule = patch.rememberRule ?? tx.rememberRule;
-    if (selectedMatchId !== undefined) tx.selectedMatchId = selectedMatchId;
+    transaction.proposedAction = patch.proposedAction ?? transaction.proposedAction;
+    transaction.proposedCategory = patch.proposedCategory ?? transaction.proposedCategory;
+    transaction.vendorName = patch.vendorName ?? transaction.vendorName;
+    transaction.memo = patch.memo ?? transaction.memo;
+    transaction.rememberRule = patch.rememberRule ?? transaction.rememberRule;
+    if (selectedMatchId !== undefined) transaction.selectedMatchId = selectedMatchId;
     if (splitLines) {
-      tx.splitLines = splitLines.map((line) => ({ ...line, id: line.id ?? crypto.randomUUID() }));
+      transaction.splitLines = splitLines.map((line) => ({
+        ...line,
+        id: line.id ?? crypto.randomUUID(),
+      }));
     } else if (
-      patch.proposedAction === "split" &&
-      tx.splitLines.length === 0 &&
-      (!tx.savedTask || tx.reportAttached)
+      patch.proposedAction === ActionType.Split &&
+      transaction.splitLines.length === 0 &&
+      (!transaction.savedTask || transaction.reportAttached)
     ) {
-      tx.splitLines = [
+      transaction.splitLines = [
         {
           id: crypto.randomUUID(),
-          category: tx.proposedCategory,
-          memo: tx.memo,
-          amount: Math.abs(tx.amount),
+          category: transaction.proposedCategory,
+          memo: transaction.memo,
+          amount: Math.abs(transaction.amount),
         },
       ];
     }
@@ -323,87 +368,87 @@ export function updateTransaction(id: string, patch: UpdateTransactionRequest) {
     const onlyRememberRule = Object.entries(patch).every(
       ([key, value]) => key === "rememberRule" || value === undefined,
     );
-    if (!onlyRememberRule) tx.userEdited = true;
-    tx.readiness = readinessAfterEdit(tx, patch);
-    return tx;
+    if (!onlyRememberRule) transaction.userEdited = true;
+    transaction.readiness = readinessAfterEdit(transaction, patch);
+    return transaction;
   });
 }
 
 export function askClient(id: string, text: string) {
   return store.update((state) => {
-    const tx = requireTransaction(state, id);
-    requireEditable(tx);
+    const transaction = requireTransaction(state, id);
+    requireEditable(transaction);
     const now = new Date();
     const timestamp = now.toISOString();
-    tx.clientMessages.push({
+    transaction.clientMessages.push({
       id: crypto.randomUUID(),
-      sender: "accountant",
+      sender: MessageSender.Accountant,
       senderName: "You (Accountant)",
       timestamp,
       text,
     });
-    tx.askedAt = timestamp;
-    tx.unreadReplies = 0;
-    tx.pendingReply = {
+    transaction.askedAt = timestamp;
+    transaction.unreadReplies = 0;
+    transaction.pendingReply = {
       dueAt: new Date(now.getTime() + replyDelay()).toISOString(),
-      category: tx.proposedCategory,
-      memo: tx.memo,
+      category: transaction.proposedCategory,
+      memo: transaction.memo,
     };
-    tx.readiness = "waiting_on_client";
-    tx.suggestedForBulk = false;
+    transaction.readiness = Readiness.WaitingOnClient;
+    transaction.suggestedForBulk = false;
     addLog(
       state,
-      tx.clientId,
-      "accountant",
-      `Client Question Sent (${tx.cleanMerchant})`,
+      transaction.clientId,
+      LogActor.Accountant,
+      `Client Question Sent (${transaction.cleanMerchant})`,
       "Parked in Waiting on Client so other transactions stay unblocked.",
     );
-    return tx;
+    return transaction;
   });
 }
 
 export function attachPayrollReport(id: string) {
   return store.update((state) => {
-    const tx = requireTransaction(state, id);
-    requireEditable(tx);
-    if (!tx.savedTask || tx.proposedAction !== "split") {
+    const transaction = requireTransaction(state, id);
+    requireEditable(transaction);
+    if (!transaction.savedTask || transaction.proposedAction !== ActionType.Split) {
       throw invalidState("This row isn't a split with a saved payroll task.");
     }
-    const total = toCents(Math.abs(tx.amount));
+    const total = toCents(Math.abs(transaction.amount));
     const wages = Math.round(total * PAYROLL_RATIO.wages);
     const taxes = Math.round(total * PAYROLL_RATIO.taxes);
-    tx.splitLines = [
+    transaction.splitLines = [
       {
         id: `${id}-wages`,
-        category: "Payroll: Wages & Salaries",
+        category: Category.PayrollWages,
         memo: "Gross employee wages",
         amount: wages / 100,
       },
       {
         id: `${id}-taxes`,
-        category: "Payroll: Employer Taxes",
+        category: Category.PayrollTaxes,
         memo: "FICA / FUTA / SUTA",
         amount: taxes / 100,
       },
       {
         id: `${id}-benefits`,
-        category: "Payroll: Benefits & 401(k)",
+        category: Category.PayrollBenefits,
         memo: "401(k) match & health",
         amount: (total - wages - taxes) / 100,
       },
     ];
-    tx.reportAttached = true;
-    tx.reportFileName = payrollFileName(tx.cleanMerchant);
-    tx.userEdited = true;
-    tx.readiness = "ready";
+    transaction.reportAttached = true;
+    transaction.reportFileName = payrollFileName(transaction.cleanMerchant);
+    transaction.userEdited = true;
+    transaction.readiness = Readiness.Ready;
     addLog(
       state,
-      tx.clientId,
-      "aqqrue_sync",
-      `Saved Task Ran: ${tx.savedTask.name}`,
-      `Parsed ${tx.reportFileName} into 3 balanced lines totalling ${formatMoney(tx.amount)}.`,
+      transaction.clientId,
+      LogActor.AqqrueSync,
+      `Saved Task Ran: ${transaction.savedTask.name}`,
+      `Parsed ${transaction.reportFileName} into 3 balanced lines totalling ${formatMoney(transaction.amount)}.`,
     );
-    return tx;
+    return transaction;
   });
 }
 
@@ -422,7 +467,7 @@ export function pullAccount(clientId: string, accountId: string) {
     ).length;
     account.lastCheckedAt = new Date().toISOString();
     if (account.aqqruePulledCount >= account.qboForReviewCount) {
-      account.syncStatus = recovered.length > 0 ? "synced" : "no_new_rows";
+      account.syncStatus = recovered.length > 0 ? SyncStatus.Synced : SyncStatus.NoNewRows;
       account.faultReason = null;
     }
 
@@ -430,7 +475,7 @@ export function pullAccount(clientId: string, accountId: string) {
     addLog(
       state,
       clientId,
-      "aqqrue_sync",
+      LogActor.AqqrueSync,
       recovered.length > 0
         ? `${account.name} Pull Recovered (${counts})`
         : `${account.name} Checked (${counts})`,
@@ -442,25 +487,39 @@ export function pullAccount(clientId: string, accountId: string) {
   });
 }
 
-function approvalProblem(tx: StoredTransaction): { code: ErrorCode; message: string } | null {
-  if (tx.readiness !== "ready" && tx.readiness !== "client_replied") {
-    return { code: "INVALID_STATE", message: `${tx.cleanMerchant} isn't ready to approve.` };
+function approvalProblem(
+  transaction: StoredTransaction,
+): { code: ErrorCode; message: string } | null {
+  if (
+    transaction.readiness !== Readiness.Ready &&
+    transaction.readiness !== Readiness.ClientReplied
+  ) {
+    return {
+      code: ErrorCode.InvalidState,
+      message: `${transaction.cleanMerchant} isn't ready to approve.`,
+    };
   }
-  if (tx.proposedAction === "match" && !tx.selectedMatchId) {
-    return { code: "MATCH_NOT_SELECTED", message: `Choose a match for ${tx.cleanMerchant}.` };
+  if (transaction.proposedAction === ActionType.Match && !transaction.selectedMatchId) {
+    return {
+      code: ErrorCode.MatchNotSelected,
+      message: `Choose a match for ${transaction.cleanMerchant}.`,
+    };
   }
-  if (tx.proposedAction === "split") {
-    if ((tx.savedTask && !tx.reportAttached) || tx.splitLines.length === 0) {
+  if (transaction.proposedAction === ActionType.Split) {
+    if (
+      (transaction.savedTask && !transaction.reportAttached) ||
+      transaction.splitLines.length === 0
+    ) {
       return {
-        code: "REPORT_REQUIRED",
-        message: `${tx.cleanMerchant} needs its report or split lines first.`,
+        code: ErrorCode.ReportRequired,
+        message: `${transaction.cleanMerchant} needs its report or split lines first.`,
       };
     }
-    const total = tx.splitLines.reduce((sum, line) => sum + toCents(line.amount), 0);
-    if (total !== toCents(Math.abs(tx.amount))) {
+    const total = transaction.splitLines.reduce((sum, line) => sum + toCents(line.amount), 0);
+    if (total !== toCents(Math.abs(transaction.amount))) {
       return {
-        code: "SPLIT_UNBALANCED",
-        message: `Lines total ${formatMoney(total / 100)}; the bank amount is ${formatMoney(tx.amount)}.`,
+        code: ErrorCode.SplitUnbalanced,
+        message: `Lines total ${formatMoney(total / 100)}; the bank amount is ${formatMoney(transaction.amount)}.`,
       };
     }
   }
@@ -469,16 +528,16 @@ function approvalProblem(tx: StoredTransaction): { code: ErrorCode; message: str
 
 /** Highest priority first, for choosing the top-level code when rows fail differently. */
 const APPROVAL_CODES: ErrorCode[] = [
-  "INVALID_STATE",
-  "MATCH_NOT_SELECTED",
-  "REPORT_REQUIRED",
-  "SPLIT_UNBALANCED",
+  ErrorCode.InvalidState,
+  ErrorCode.MatchNotSelected,
+  ErrorCode.ReportRequired,
+  ErrorCode.SplitUnbalanced,
 ];
 
 function requireApprovable(rows: StoredTransaction[]) {
-  const details = rows.flatMap((tx) => {
-    const problem = approvalProblem(tx);
-    return problem ? [{ ...problem, path: null, transactionId: tx.id }] : [];
+  const details = rows.flatMap((transaction) => {
+    const problem = approvalProblem(transaction);
+    return problem ? [{ ...problem, path: null, transactionId: transaction.id }] : [];
   });
   if (details.length === 0) return;
   const code = APPROVAL_CODES.find((c) => details.some((d) => d.code === c)) ?? details[0].code;
@@ -491,31 +550,31 @@ function requireApprovable(rows: StoredTransaction[]) {
   );
 }
 
-function post(state: DemoState, tx: StoredTransaction) {
+function post(state: DemoState, transaction: StoredTransaction) {
   const match =
-    tx.proposedAction === "match"
-      ? tx.matchCandidates.find((c) => c.id === tx.selectedMatchId)
+    transaction.proposedAction === ActionType.Match
+      ? transaction.matchCandidates.find((c) => c.id === transaction.selectedMatchId)
       : undefined;
   // A match links to an entry QuickBooks already has; only other actions create one.
-  tx.qboEntryId =
+  transaction.qboEntryId =
     match?.qboRef ??
-    `QBO-${tx.proposedAction === "split" ? "SPL" : "EXP"}-#${state.nextQboEntryNumber++}`;
-  tx.qboEntry = newQboEntry(tx, new Date().toISOString());
-  tx.postedSyncToken = tx.qboEntry.syncToken;
-  tx.suggestedForBulk = false;
-  tx.unreadReplies = 0;
+    `QBO-${transaction.proposedAction === ActionType.Split ? "SPL" : "EXP"}-#${state.nextQboEntryNumber++}`;
+  transaction.qboEntry = newQboEntry(transaction, new Date().toISOString());
+  transaction.postedSyncToken = transaction.qboEntry.syncToken;
+  transaction.suggestedForBulk = false;
+  transaction.unreadReplies = 0;
 
-  if (tx.faultTriggerOnApprove === "partial_match_fail") {
-    tx.readiness = "partial_qbo_match_pending";
-    tx.qboBankRowCleared = false;
-    tx.qboCheckStatus = "match_failed";
-    tx.qboSyncNote = match
-      ? `${tx.qboEntryId} already exists, but the bank-feed match failed.`
-      : `${tx.qboEntryId} created in QBO, bank-feed match failed.`;
+  if (transaction.faultTriggerOnApprove === InjectedFault.PartialMatchFail) {
+    transaction.readiness = Readiness.MatchPending;
+    transaction.qboBankRowCleared = false;
+    transaction.qboCheckStatus = QboCheckStatus.MatchFailed;
+    transaction.qboSyncNote = match
+      ? `${transaction.qboEntryId} already exists, but the bank-feed match failed.`
+      : `${transaction.qboEntryId} created in QBO, bank-feed match failed.`;
     return "match_pending" as const;
   }
   markCleared(
-    tx,
+    transaction,
     match
       ? `Matched to ${match.qboRef} & moved to Categorized.`
       : "Created in QBO & moved bank row to Categorized.",
@@ -523,22 +582,25 @@ function post(state: DemoState, tx: StoredTransaction) {
   return "cleared" as const;
 }
 
-function markCleared(tx: StoredTransaction, note: string) {
-  tx.readiness = "cleared_in_qbo";
-  tx.qboBankRowCleared = true;
-  tx.qboCheckStatus = "verified";
-  tx.qboSyncNote = note;
+function markCleared(transaction: StoredTransaction, note: string) {
+  transaction.readiness = Readiness.Cleared;
+  transaction.qboBankRowCleared = true;
+  transaction.qboCheckStatus = QboCheckStatus.Verified;
+  transaction.qboSyncNote = note;
 }
 
 export function approveTransactions(clientId: string, ids: string[]) {
   requireClient(clientId);
   return updateAfter(LATENCY_MS.approve, (state) => {
     const rows = ids.map((id) => {
-      const tx = requireTransaction(state, id);
-      if (tx.clientId !== clientId) {
-        throw new ApiException("NOT_FOUND", `Transaction "${id}" was not found for this client.`);
+      const transaction = requireTransaction(state, id);
+      if (transaction.clientId !== clientId) {
+        throw new ApiException(
+          ErrorCode.NotFound,
+          `Transaction "${id}" was not found for this client.`,
+        );
       }
-      return tx;
+      return transaction;
     });
     requireApprovable(rows);
 
@@ -547,7 +609,7 @@ export function approveTransactions(clientId: string, ids: string[]) {
       outcome: post(state, transaction),
       transaction,
     }));
-    const pending = results.filter((r) => r.outcome === "match_pending");
+    const pending = results.filter((r) => r.outcome === ApprovalOutcome.MatchPending);
     const clearedCount = results.length - pending.length;
 
     if (pending.length > 0) {
@@ -557,7 +619,7 @@ export function approveTransactions(clientId: string, ids: string[]) {
       addLog(
         state,
         clientId,
-        "fault",
+        LogActor.Fault,
         `Partial QBO Result (${clearedCount} cleared, ${pending.length} match pending)`,
         `${clearedCount} row(s) moved to Categorized. Bank-feed match failed for ${names.join(", ")}.`,
       );
@@ -565,7 +627,7 @@ export function approveTransactions(clientId: string, ids: string[]) {
       addLog(
         state,
         clientId,
-        "qbo_api",
+        LogActor.QboApi,
         `Synced ${clearedCount} row(s) to QuickBooks`,
         `Confirmed ${clearedCount} row(s) moved from For Review → Categorized.`,
       );
@@ -576,60 +638,75 @@ export function approveTransactions(clientId: string, ids: string[]) {
 
 export function finishMatch(id: string) {
   return updateAfter(LATENCY_MS.finishMatch, (state) => {
-    const tx = requireTransaction(state, id);
-    if (tx.readiness !== "partial_qbo_match_pending" || tx.qboCheckStatus !== "match_failed") {
+    const transaction = requireTransaction(state, id);
+    if (
+      transaction.readiness !== Readiness.MatchPending ||
+      transaction.qboCheckStatus !== QboCheckStatus.MatchFailed
+    ) {
       throw invalidState("This row has no failed match to finish.");
     }
-    tx.faultTriggerOnApprove = null;
-    markCleared(tx, `Matched existing ${tx.qboEntryId} to bank row (no duplicate created).`);
+    transaction.faultTriggerOnApprove = null;
+    markCleared(
+      transaction,
+      `Matched existing ${transaction.qboEntryId} to bank row (no duplicate created).`,
+    );
     addLog(
       state,
-      tx.clientId,
-      "qbo_api",
-      `Recovery Match Completed (${tx.qboEntryId})`,
+      transaction.clientId,
+      LogActor.QboApi,
+      `Recovery Match Completed (${transaction.qboEntryId})`,
       "Linked bank-feed row to existing entry without creating a duplicate.",
     );
-    return tx;
+    return transaction;
   });
 }
 
 export function recheckTransaction(id: string) {
   return updateAfter(LATENCY_MS.recheck, (state) => {
-    const tx = requireTransaction(state, id);
+    const transaction = requireTransaction(state, id);
     if (
-      tx.readiness !== "partial_qbo_match_pending" ||
-      tx.qboCheckStatus !== "unconfirmed_timeout"
+      transaction.readiness !== Readiness.MatchPending ||
+      transaction.qboCheckStatus !== QboCheckStatus.UnconfirmedTimeout
     ) {
       throw invalidState("This row has no unconfirmed post to re-check.");
     }
-    markCleared(tx, `QBO re-check confirmed ${tx.qboEntryId} cleared to Categorized.`);
+    markCleared(
+      transaction,
+      `QBO re-check confirmed ${transaction.qboEntryId} cleared to Categorized.`,
+    );
     addLog(
       state,
-      tx.clientId,
-      "qbo_api",
-      `QBO Clearance Verified (${tx.qboEntryId})`,
-      `Confirmed ${tx.cleanMerchant} already moved to Categorized; avoided duplicate post.`,
+      transaction.clientId,
+      LogActor.QboApi,
+      `QBO Clearance Verified (${transaction.qboEntryId})`,
+      `Confirmed ${transaction.cleanMerchant} already moved to Categorized; avoided duplicate post.`,
     );
-    return tx;
+    return transaction;
   });
 }
 
 /** What differs between the entry Aqqrue posted and the one QuickBooks has now. */
-function changesInQbo(tx: StoredTransaction, entry: QboEntry): QboChange[] {
+function changesInQbo(transaction: StoredTransaction, entry: QboEntry): QboChange[] {
   const describe = (lines: StoredTransaction["splitLines"]) =>
     lines.map((l) => `${l.category} ${formatMoney(l.amount)}`).join(", ");
-  const isSplit = tx.proposedAction === "split";
+  const isSplit = transaction.proposedAction === ActionType.Split;
   const pairs: QboChange[] = [
-    { field: "vendor", posted: tx.vendorName, current: entry.vendor },
+    { field: QboEntryField.Vendor, posted: transaction.vendorName, current: entry.vendor },
     ...(isSplit
       ? []
-      : [{ field: "category" as const, posted: tx.proposedCategory, current: entry.category }]),
-    { field: "memo", posted: tx.memo, current: entry.memo },
+      : [
+          {
+            field: "category" as const,
+            posted: transaction.proposedCategory,
+            current: entry.category,
+          },
+        ]),
+    { field: QboEntryField.Memo, posted: transaction.memo, current: entry.memo },
     ...(isSplit
       ? [
           {
             field: "split_lines" as const,
-            posted: describe(tx.splitLines),
+            posted: describe(transaction.splitLines),
             current: describe(entry.splitLines),
           },
         ]
@@ -639,25 +716,33 @@ function changesInQbo(tx: StoredTransaction, entry: QboEntry): QboChange[] {
 }
 
 /** Why QuickBooks' current state rules an undo out, or null. A lock outranks an edit. */
-function findUndoBlock(tx: StoredTransaction): UndoBlock | null {
-  if (tx.correction?.status === "posted" && tx.correction.qboEntryId) {
-    return { reason: "corrected", entryId: tx.correction.qboEntryId };
+function findUndoBlock(transaction: StoredTransaction): UndoBlock | null {
+  if (
+    transaction.correction?.status === CorrectionStatus.Posted &&
+    transaction.correction.qboEntryId
+  ) {
+    return { reason: UndoBlockReason.Corrected, entryId: transaction.correction.qboEntryId };
   }
-  const entry = tx.qboEntry;
+  const entry = transaction.qboEntry;
   if (entry?.reconciledThrough) {
-    return { reason: "reconciled", statementEndDate: entry.reconciledThrough };
+    return { reason: UndoBlockReason.Reconciled, statementEndDate: entry.reconciledThrough };
   }
-  const { closedThrough } = requireClient(tx.clientId);
-  if (closedThrough && tx.date <= closedThrough) return { reason: "period_closed", closedThrough };
+  const { closedThrough } = requireClient(transaction.clientId);
+  if (closedThrough && transaction.date <= closedThrough)
+    return { reason: UndoBlockReason.PeriodClosed, closedThrough };
 
   // Undoing a match leaves the entry alone, so edits to it don't matter.
-  if (entry && tx.proposedAction !== "match" && entry.syncToken !== tx.postedSyncToken) {
+  if (
+    entry &&
+    transaction.proposedAction !== ActionType.Match &&
+    entry.syncToken !== transaction.postedSyncToken
+  ) {
     return {
-      reason: "edited_in_qbo",
+      reason: UndoBlockReason.EditedInQbo,
       syncToken: entry.syncToken,
       editedBy: entry.editedBy,
       editedAt: entry.editedAt,
-      changes: changesInQbo(tx, entry),
+      changes: changesInQbo(transaction, entry),
     };
   }
   return null;
@@ -665,23 +750,23 @@ function findUndoBlock(tx: StoredTransaction): UndoBlock | null {
 
 function describeBlock(block: UndoBlock) {
   switch (block.reason) {
-    case "reconciled":
+    case UndoBlockReason.Reconciled:
       return `Reconciled on the statement ending ${block.statementEndDate}.`;
-    case "period_closed":
+    case UndoBlockReason.PeriodClosed:
       return `Books are closed through ${block.closedThrough}.`;
-    case "corrected":
+    case UndoBlockReason.Corrected:
       return `Already corrected by ${block.entryId}.`;
-    case "edited_in_qbo":
+    case UndoBlockReason.EditedInQbo:
       return `${block.editedBy} edited the entry after Aqqrue posted it.`;
   }
 }
 
 function requireCleared(state: DemoState, id: string) {
-  const tx = requireTransaction(state, id);
-  if (tx.readiness !== "cleared_in_qbo") {
+  const transaction = requireTransaction(state, id);
+  if (transaction.readiness !== Readiness.Cleared) {
     throw invalidState("This transaction hasn't cleared in QuickBooks.");
   }
-  return tx;
+  return transaction;
 }
 
 /**
@@ -690,73 +775,75 @@ function requireCleared(state: DemoState, id: string) {
  */
 export function undoTransaction(id: string, overwriteSyncToken?: string) {
   return updateAfter(LATENCY_MS.undo, (state) => {
-    const tx = requireCleared(state, id);
-    const block = findUndoBlock(tx);
-    const overwrite = block?.reason === "edited_in_qbo" && block.syncToken === overwriteSyncToken;
+    const transaction = requireCleared(state, id);
+    const block = findUndoBlock(transaction);
+    const overwrite =
+      block?.reason === UndoBlockReason.EditedInQbo && block.syncToken === overwriteSyncToken;
     if (block && !overwrite) {
-      tx.undoBlock = block;
+      transaction.undoBlock = block;
       addLog(
         state,
-        tx.clientId,
-        "qbo_api",
-        `Undo Stopped (${tx.cleanMerchant})`,
+        transaction.clientId,
+        LogActor.QboApi,
+        `Undo Stopped (${transaction.cleanMerchant})`,
         `${describeBlock(block)} Nothing was changed in QuickBooks.`,
       );
-      const outcome = block.reason === "edited_in_qbo" ? block.reason : "blocked";
-      return { outcome, effect: null, transaction: tx } as const;
+      const outcome = block.reason === UndoBlockReason.EditedInQbo ? block.reason : "blocked";
+      return { outcome, effect: null, transaction: transaction } as const;
     }
 
-    const effect = tx.proposedAction === "match" ? "match_removed" : "entry_voided";
+    const effect =
+      transaction.proposedAction === ActionType.Match ? "match_removed" : "entry_voided";
     addLog(
       state,
-      tx.clientId,
-      "qbo_api",
-      `Confirmed QBO Undo (${tx.cleanMerchant})`,
-      effect === "match_removed"
-        ? `Bank row unmatched. ${tx.qboEntryId} was left unchanged.`
-        : `Bank row unmatched and ${tx.qboEntryId} voided${
+      transaction.clientId,
+      LogActor.QboApi,
+      `Confirmed QBO Undo (${transaction.cleanMerchant})`,
+      effect === UndoEffect.MatchRemoved
+        ? `Bank row unmatched. ${transaction.qboEntryId} was left unchanged.`
+        : `Bank row unmatched and ${transaction.qboEntryId} voided${
             overwrite ? `, including edits by ${block.editedBy}` : ""
           }.`,
     );
-    tx.readiness = "ready";
-    tx.qboEntryId = null;
-    tx.qboBankRowCleared = false;
-    tx.qboCheckStatus = null;
-    tx.qboSyncNote = null;
-    tx.qboEntry = null;
-    tx.postedSyncToken = null;
-    tx.undoBlock = null;
-    tx.correction = null;
-    return { outcome: "undone", effect, transaction: tx } as const;
+    transaction.readiness = Readiness.Ready;
+    transaction.qboEntryId = null;
+    transaction.qboBankRowCleared = false;
+    transaction.qboCheckStatus = null;
+    transaction.qboSyncNote = null;
+    transaction.qboEntry = null;
+    transaction.postedSyncToken = null;
+    transaction.undoBlock = null;
+    transaction.correction = null;
+    return { outcome: UndoOutcome.Undone, effect, transaction: transaction } as const;
   });
 }
 
 export function acceptQboVersion(id: string, syncToken: string) {
   return updateAfter(LATENCY_MS.recheck, (state) => {
-    const tx = requireCleared(state, id);
-    const entry = tx.qboEntry;
-    if (!entry || tx.undoBlock?.reason !== "edited_in_qbo") {
+    const transaction = requireCleared(state, id);
+    const entry = transaction.qboEntry;
+    if (!entry || transaction.undoBlock?.reason !== UndoBlockReason.EditedInQbo) {
       throw invalidState("There are no QuickBooks edits to accept.");
     }
     if (entry.syncToken !== syncToken) {
-      tx.undoBlock = findUndoBlock(tx);
-      return { accepted: false, transaction: tx };
+      transaction.undoBlock = findUndoBlock(transaction);
+      return { accepted: false, transaction: transaction };
     }
-    tx.vendorName = entry.vendor;
-    tx.proposedCategory = entry.category;
-    tx.memo = entry.memo;
-    tx.splitLines = structuredClone(entry.splitLines);
-    tx.postedSyncToken = entry.syncToken;
-    tx.undoBlock = null;
-    tx.qboSyncNote = `Updated to match edits by ${entry.editedBy} in QuickBooks.`;
+    transaction.vendorName = entry.vendor;
+    transaction.proposedCategory = entry.category;
+    transaction.memo = entry.memo;
+    transaction.splitLines = structuredClone(entry.splitLines);
+    transaction.postedSyncToken = entry.syncToken;
+    transaction.undoBlock = null;
+    transaction.qboSyncNote = `Updated to match edits by ${entry.editedBy} in QuickBooks.`;
     addLog(
       state,
-      tx.clientId,
-      "accountant",
-      `Kept QuickBooks Version (${tx.cleanMerchant})`,
-      `Copied edits by ${entry.editedBy} to Aqqrue. ${tx.qboEntryId} stays cleared.`,
+      transaction.clientId,
+      LogActor.Accountant,
+      `Kept QuickBooks Version (${transaction.cleanMerchant})`,
+      `Copied edits by ${entry.editedBy} to Aqqrue. ${transaction.qboEntryId} stays cleared.`,
     );
-    return { accepted: true, transaction: tx };
+    return { accepted: true, transaction: transaction };
   });
 }
 
@@ -774,69 +861,73 @@ export function saveCorrection(
   { toCategory, memo }: { toCategory: Category; memo: string },
 ) {
   return store.update((state) => {
-    const tx = requireCleared(state, id);
-    const block = findUndoBlock(tx);
-    if (block?.reason !== "reconciled" && block?.reason !== "period_closed") {
+    const transaction = requireCleared(state, id);
+    const block = findUndoBlock(transaction);
+    if (
+      block?.reason !== UndoBlockReason.Reconciled &&
+      block?.reason !== UndoBlockReason.PeriodClosed
+    ) {
       throw invalidState("Only a transaction locked in QuickBooks needs a correction.");
     }
-    if (tx.proposedAction !== "categorize" || !tx.qboEntry) {
+    if (transaction.proposedAction !== ActionType.Categorize || !transaction.qboEntry) {
       throw invalidState("Correct splits and matched entries in QuickBooks.");
     }
-    if (toCategory === tx.qboEntry.category) {
-      throw new ApiException("INVALID_REQUEST", `It is already under ${toCategory}.`);
+    if (toCategory === transaction.qboEntry.category) {
+      throw new ApiException(ErrorCode.InvalidRequest, `It is already under ${toCategory}.`);
     }
-    tx.undoBlock = block;
-    tx.correction = {
-      status: "draft",
+    transaction.undoBlock = block;
+    transaction.correction = {
+      status: CorrectionStatus.Draft,
       date: today(),
-      fromCategory: tx.qboEntry.category,
+      fromCategory: transaction.qboEntry.category,
       toCategory,
       memo,
-      amount: Math.abs(tx.amount),
+      amount: Math.abs(transaction.amount),
       qboEntryId: null,
     };
-    return tx;
+    return transaction;
   });
 }
 
 function requireDraft(state: DemoState, id: string) {
-  const tx = requireTransaction(state, id);
-  if (tx.correction?.status !== "draft") throw invalidState("There is no draft correction.");
-  return { tx, draft: tx.correction };
+  const transaction = requireTransaction(state, id);
+  if (transaction.correction?.status !== CorrectionStatus.Draft)
+    throw invalidState("There is no draft correction.");
+  return { transaction, draft: transaction.correction };
 }
 
 export function discardCorrection(id: string) {
   return store.update((state) => {
-    const { tx } = requireDraft(state, id);
-    tx.correction = null;
-    return tx;
+    const { transaction } = requireDraft(state, id);
+    transaction.correction = null;
+    return transaction;
   });
 }
 
 export function approveCorrection(id: string) {
   return updateAfter(LATENCY_MS.approve, (state) => {
-    const { tx, draft } = requireDraft(state, id);
-    if (tx.qboEntry?.category !== draft.fromCategory) {
+    const { transaction, draft } = requireDraft(state, id);
+    if (transaction.qboEntry?.category !== draft.fromCategory) {
       throw invalidState(
         "The entry's category changed in QuickBooks. Discard this draft and redo it.",
       );
     }
     const entryId = `QBO-JE-#${state.nextQboEntryNumber++}`;
-    tx.correction = {
+    transaction.correction = {
       ...draft,
-      status: "posted",
+      status: CorrectionStatus.Posted,
       date: today(),
       qboEntryId: entryId,
     };
-    tx.undoBlock = { reason: "corrected", entryId };
+    transaction.undoBlock = { reason: UndoBlockReason.Corrected, entryId };
     addLog(
       state,
-      tx.clientId,
-      "qbo_api",
+      transaction.clientId,
+      LogActor.QboApi,
       `Correction Posted (${entryId})`,
-      `Moved ${formatMoney(draft.amount)} from ${draft.fromCategory} to ${draft.toCategory} for ${tx.cleanMerchant}. ${tx.qboEntryId} was left unchanged.`,
+      `Moved ${formatMoney(draft.amount)} from ${draft.fromCategory} to ${draft.toCategory} for ${transaction.cleanMerchant}. ${transaction.qboEntryId} was left unchanged.`,
     );
-    return tx;
+    return transaction;
   });
 }
 
@@ -844,12 +935,12 @@ export function approveCorrection(id: string) {
 
 export function simulateClientReply(id: string) {
   return store.update((state) => {
-    const tx = requireTransaction(state, id);
-    if (tx.readiness !== "waiting_on_client") {
+    const transaction = requireTransaction(state, id);
+    if (transaction.readiness !== Readiness.WaitingOnClient) {
       throw invalidState("Ask the client a question before simulating a reply.");
     }
-    deliverReply(state, tx, new Date().toISOString());
-    return tx;
+    deliverReply(state, transaction, new Date().toISOString());
+    return transaction;
   });
 }
 

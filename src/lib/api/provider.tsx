@@ -2,7 +2,7 @@
 
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { ERROR_STATUS } from "@/lib/bank-feed/constants";
+import { ERROR_STATUS } from "@/lib/bank-feed/error-status";
 import type { ApiFailure } from "./index";
 
 declare module "@tanstack/react-query" {

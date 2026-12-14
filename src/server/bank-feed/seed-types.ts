@@ -1,112 +1,79 @@
-export type AccountId = string;
+import type { SyncLog, Transaction } from "@/lib/bank-feed/contracts";
+import type {
+  AccountType,
+  ActionType,
+  Category,
+  QboCheckStatus,
+  Readiness,
+  SyncStatus,
+} from "@/lib/bank-feed/enums";
 
-export type SyncHealthStatus = "synced" | "incomplete_pull" | "syncing" | "no_new_rows";
+/*
+ * How seed data is written down, before it is turned into stored state. Times are labels such as
+ * "2 mins ago", and anything that doesn't apply to a row is left out.
+ */
 
-export interface BankAccount {
-  id: AccountId;
+/** Scripted problems the demo can run into. */
+export const InjectedFault = {
+  PartialMatchFail: "partial_match_fail",
+} as const;
+export type InjectedFault = (typeof InjectedFault)[keyof typeof InjectedFault];
+
+export interface SeedAccount {
+  clientId: string;
+  id: string;
   name: string;
   mask: string;
-  type: "checking" | "credit_card";
+  type: AccountType;
   qboForReviewCount: number;
-  aqqruePulledCount: number;
+  /** Routine rows are generated until the account has this many. */
+  pulledCount: number;
   lastCheckedAt: string;
-  syncStatus: SyncHealthStatus;
+  syncStatus: SyncStatus;
   faultReason?: string;
 }
 
-export type TransactionActionType = "categorize" | "match" | "split";
-
-export type ReadinessStatus =
-  | "ready"
-  | "needs_choice"
-  | "missing_document"
-  | "waiting_on_client"
-  | "client_replied"
-  | "syncing_to_qbo"
-  | "cleared_in_qbo"
-  | "partial_qbo_match_pending"
-  | "undoing_qbo";
-
-export interface MatchCandidate {
-  id: string;
-  qboRef: string;
-  vendor: string;
-  date: string;
-  amount: number;
-  memo: string;
-  matchScore: number;
-  reasons: string[];
-}
-
-export interface SplitLine {
-  id: string;
-  category: string;
-  memo: string;
-  amount: number;
-}
-
-export interface ClientMessage {
-  id: string;
-  sender: "accountant" | "client";
-  senderName: string;
-  timestamp: string;
-  text: string;
-}
-
-export interface SavedTaskRule {
-  id: string;
-  name: string;
-  triggerDescription: string;
-  requiredDocument: string;
-  instructions: string[];
-}
-
-export interface BankTransaction {
+export interface SeedTransaction {
   id: string;
   clientId: string;
-  accountId: AccountId;
+  accountId: string;
   date: string;
   bankDescription: string;
   cleanMerchant: string;
   vendorName: string;
-  amount: number; // negative for outflow
+  /** Negative for outflow. */
+  amount: number;
   selectedForBulk: boolean;
   userEdited: boolean;
   priorNote?: string;
 
-  // Aqqrue AI proposal
-  aiConfidence: number; // 0-100
+  /** 0 to 100. Says nothing about readiness. */
+  aiConfidence: number;
   aiExplanation: string;
-  proposedAction: TransactionActionType;
-  proposedCategory: string;
+  proposedAction: ActionType;
+  proposedCategory: Category;
   memo: string;
   rememberRule?: boolean;
+  readiness: Readiness;
 
-  // Readiness vs Confidence
-  readiness: ReadinessStatus;
-
-  // Match-specific
-  matchCandidates?: MatchCandidate[];
+  matchCandidates?: Transaction["matchCandidates"];
   selectedMatchId?: string;
 
-  // Split / Saved Task specific
-  savedTask?: SavedTaskRule;
+  savedTask?: NonNullable<Transaction["savedTask"]>;
   reportAttached?: boolean;
   reportFileName?: string;
-  splitLines?: SplitLine[];
+  splitLines?: Transaction["splitLines"];
 
-  // Client communication
-  clientMessages?: ClientMessage[];
+  clientMessages?: Transaction["clientMessages"];
   askedAgoLabel?: string;
 
-  // QBO Sync & Fault state
   qboEntryId?: string;
   qboBankRowCleared: boolean;
-  qboCheckStatus?: "unconfirmed_timeout" | "match_failed" | "verified";
+  qboCheckStatus?: QboCheckStatus;
   qboSyncNote?: string;
-  faultTriggerOnApprove?: "partial_match_fail";
+  faultTriggerOnApprove?: InjectedFault;
   /** Someone changed the entry inside QuickBooks after it was posted. */
-  editedInQbo?: { by: string; agoLabel: string; proposedCategory?: string; memo?: string };
+  editedInQbo?: { by: string; agoLabel: string; proposedCategory?: Category; memo?: string };
   /** End date of the reconciled statement that includes the entry. */
   reconciledThrough?: string;
 }
@@ -121,11 +88,13 @@ export interface ClientProfile {
   closedThrough?: string;
 }
 
-export interface SyncEventLog {
-  id: string;
-  timestamp: string;
-  clientId: string;
-  actor: "aqqrue_sync" | "accountant" | "qbo_api" | "fault";
-  title: string;
-  detail: string;
+/** A recurring charge, repeated to fill an account up to its pulled count. */
+export interface RoutineTemplate {
+  merchant: string;
+  description: string;
+  category: Category;
+  amount: number;
+  memo: string;
 }
+
+export type SeedLog = SyncLog;

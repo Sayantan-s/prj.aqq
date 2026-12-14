@@ -14,19 +14,28 @@ import {
   SelectValue,
 } from "@/components/motion/select";
 import type { CorrectionRequest, Transaction } from "@/lib/api";
-import { CATEGORIES } from "@/lib/bank-feed/constants";
-import { formatMoney } from "./format";
-import { HoldButton } from "./HoldButton";
-import { RelativeTime } from "./relative-time";
-import type { FeedRow } from "./types";
+import {
+  ActionType,
+  CorrectionStatus,
+  InFlightStatus,
+  UndoBlockReason,
+  CATEGORIES,
+} from "@/lib/bank-feed/enums";
+import { formatMoney } from "@/lib/bank-feed/money";
+import { HoldButton } from "@/components/shared/HoldButton";
+import { RelativeTime } from "@/components/shared/RelativeTime";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 
 /** Each resolves once QuickBooks has answered, or to null if the request failed. */
 export interface UndoActions {
-  undo: (txId: string, overwriteSyncToken?: string) => Promise<unknown>;
-  acceptQboVersion: (txId: string, syncToken: string) => Promise<unknown>;
-  saveCorrection: (txId: string, correction: CorrectionRequest) => Promise<Transaction | null>;
-  discardCorrection: (txId: string) => Promise<unknown>;
-  approveCorrection: (txId: string) => Promise<unknown>;
+  undo: (transactionId: string, overwriteSyncToken?: string) => Promise<unknown>;
+  acceptQboVersion: (transactionId: string, syncToken: string) => Promise<unknown>;
+  saveCorrection: (
+    transactionId: string,
+    correction: CorrectionRequest,
+  ) => Promise<Transaction | null>;
+  discardCorrection: (transactionId: string) => Promise<unknown>;
+  approveCorrection: (transactionId: string) => Promise<unknown>;
 }
 
 type UndoBlock = NonNullable<Transaction["undoBlock"]>;
@@ -48,8 +57,14 @@ const formatDate = (date: string) =>
   });
 
 /** A cleared row: what QuickBooks holds, and every safe way to take it back or correct it. */
-export function UndoPanel({ tx, actions }: { tx: FeedRow; actions: UndoActions }) {
-  const block = tx.undoBlock;
+export function UndoPanel({
+  transaction,
+  actions,
+}: {
+  transaction: FeedRow;
+  actions: UndoActions;
+}) {
+  const block = transaction.undoBlock;
 
   return (
     <div className="space-y-3">
@@ -58,33 +73,40 @@ export function UndoPanel({ tx, actions }: { tx: FeedRow; actions: UndoActions }
           <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
           <div>
             <p className="text-xs font-semibold text-foreground">
-              Synced &amp; Cleared in QuickBooks ({tx.qboEntryId})
+              Synced &amp; Cleared in QuickBooks ({transaction.qboEntryId})
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {tx.qboSyncNote ?? 'Moved from QBO "For Review" to "Categorized".'}
+              {transaction.qboSyncNote ?? 'Moved from QBO "For Review" to "Categorized".'}
             </p>
           </div>
         </div>
 
         {!block && (
-          <UndoRow tx={tx} label="Hold to Undo in QBO" onHold={() => void actions.undo(tx.id)}>
-            {tx.proposedAction === "match"
-              ? `Aqqrue checks QuickBooks first, then unmatches the bank row. ${tx.qboEntryId} itself is left alone.`
-              : `Aqqrue checks QuickBooks first, then unmatches the bank row and voids ${tx.qboEntryId}.`}
+          <UndoRow
+            transaction={transaction}
+            label="Hold to Undo in QBO"
+            onHold={() => void actions.undo(transaction.id)}
+          >
+            {transaction.proposedAction === ActionType.Match
+              ? `Aqqrue checks QuickBooks first, then unmatches the bank row. ${transaction.qboEntryId} itself is left alone.`
+              : `Aqqrue checks QuickBooks first, then unmatches the bank row and voids ${transaction.qboEntryId}.`}
           </UndoRow>
         )}
       </div>
 
-      {block?.reason === "edited_in_qbo" && <EditedInQbo tx={tx} block={block} actions={actions} />}
-      {(block?.reason === "reconciled" || block?.reason === "period_closed") && (
-        <Locked tx={tx} block={block} actions={actions} />
+      {block?.reason === UndoBlockReason.EditedInQbo && (
+        <EditedInQbo transaction={transaction} block={block} actions={actions} />
       )}
-      {block?.reason === "corrected" && tx.correction && (
+      {(block?.reason === UndoBlockReason.Reconciled ||
+        block?.reason === UndoBlockReason.PeriodClosed) && (
+        <Locked transaction={transaction} block={block} actions={actions} />
+      )}
+      {block?.reason === UndoBlockReason.Corrected && transaction.correction && (
         <div className="space-y-3 rounded-xl border border-border bg-card/60 p-4">
           <PanelTitle icon={<FilePenLine className="size-4 text-primary" />}>
             Corrected by {block.entryId}
           </PanelTitle>
-          <JournalLines tx={tx} correction={tx.correction} />
+          <JournalLines transaction={transaction} correction={transaction.correction} />
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             The original entry is unchanged. Undoing it now would count the correction twice.
           </p>
@@ -117,11 +139,19 @@ function UndoRow({
   );
 }
 
-function HoldToUndo({ tx, label, onHold }: { tx: FeedRow; label: string; onHold: () => void }) {
+function HoldToUndo({
+  transaction,
+  label,
+  onHold,
+}: {
+  transaction: FeedRow;
+  label: string;
+  onHold: () => void;
+}) {
   return (
     // One width for every label, so the text beside it never moves.
     <div className="flex h-9 w-[176px] items-center justify-center">
-      {tx.readiness === "undoing_qbo" ? (
+      {transaction.readiness === InFlightStatus.Undoing ? (
         <AnimatedBadge status="loading" size="md">
           Checking QBO...
         </AnimatedBadge>
@@ -136,18 +166,18 @@ function HoldToUndo({ tx, label, onHold }: { tx: FeedRow; label: string; onHold:
 }
 
 function EditedInQbo({
-  tx,
+  transaction,
   block,
   actions,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   block: EditedBlock;
   actions: UndoActions;
 }) {
   const [accepting, setAccepting] = useState(false);
   const accept = async () => {
     setAccepting(true);
-    await actions.acceptQboVersion(tx.id, block.syncToken);
+    await actions.acceptQboVersion(transaction.id, block.syncToken);
     setAccepting(false);
   };
 
@@ -190,64 +220,68 @@ function EditedInQbo({
           size="sm"
           state={accepting ? "loading" : "idle"}
           loadingText="Updating"
-          disabled={tx.readiness === "undoing_qbo"}
+          disabled={transaction.readiness === InFlightStatus.Undoing}
           onClick={() => void accept()}
           className="h-9 w-[190px] rounded-lg"
         >
           Keep QuickBooks Version
         </StatefulButton>
         <HoldToUndo
-          tx={tx}
+          transaction={transaction}
           label="Hold to Undo Anyway"
-          onHold={() => void actions.undo(tx.id, block.syncToken)}
+          onHold={() => void actions.undo(transaction.id, block.syncToken)}
         />
       </div>
       <p className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-300">
         Keeping their version updates Aqqrue and leaves the row cleared. Undoing anyway voids{" "}
-        {tx.qboEntryId}, including the changes above.
+        {transaction.qboEntryId}, including the changes above.
       </p>
     </div>
   );
 }
 
 function Locked({
-  tx,
+  transaction,
   block,
   actions,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   block: Extract<UndoBlock, { reason: "reconciled" | "period_closed" }>;
   actions: UndoActions;
 }) {
   const [editing, setEditing] = useState(false);
-  const draft = tx.correction;
+  const draft = transaction.correction;
 
   return (
     <div className="space-y-3 rounded-xl border border-border bg-card/60 p-4">
       <div>
         <PanelTitle icon={<Lock className="size-4 shrink-0 text-muted-foreground" />}>
-          {block.reason === "reconciled"
+          {block.reason === UndoBlockReason.Reconciled
             ? "Can't undo: already reconciled"
             : "Can't undo: this period is closed"}
         </PanelTitle>
         <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-          {block.reason === "reconciled"
-            ? `${tx.qboEntryId} is on the statement ending ${formatDate(block.statementEndDate)}. Undoing it would break that reconciliation.`
-            : `${tx.qboEntryId} is dated ${formatDate(tx.date)} and the books are closed through ${formatDate(block.closedThrough)}. Undoing it would change finished financials.`}{" "}
+          {block.reason === UndoBlockReason.Reconciled
+            ? `${transaction.qboEntryId} is on the statement ending ${formatDate(block.statementEndDate)}. Undoing it would break that reconciliation.`
+            : `${transaction.qboEntryId} is dated ${formatDate(transaction.date)} and the books are closed through ${formatDate(block.closedThrough)}. Undoing it would change finished financials.`}{" "}
           Nothing was changed.
         </p>
       </div>
 
-      {tx.proposedAction !== "categorize" ? (
+      {transaction.proposedAction !== ActionType.Categorize ? (
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          If it is wrong, correct this {tx.proposedAction === "match" ? "match" : "split"} in
-          QuickBooks.
+          If it is wrong, correct this{" "}
+          {transaction.proposedAction === ActionType.Match ? "match" : "split"} in QuickBooks.
         </p>
       ) : editing ? (
-        <CorrectionForm tx={tx} actions={actions} onClose={() => setEditing(false)} />
+        <CorrectionForm
+          transaction={transaction}
+          actions={actions}
+          onClose={() => setEditing(false)}
+        />
       ) : draft ? (
         <DraftCorrection
-          tx={tx}
+          transaction={transaction}
           correction={draft}
           actions={actions}
           onEdit={() => setEditing(true)}
@@ -265,7 +299,11 @@ function Locked({
       )}
 
       {!editing && !draft && (
-        <UndoRow tx={tx} label="Hold to Try Again" onHold={() => void actions.undo(tx.id)}>
+        <UndoRow
+          transaction={transaction}
+          label="Hold to Try Again"
+          onHold={() => void actions.undo(transaction.id)}
+        >
           Reopened it in QuickBooks? Try again. Aqqrue checks before it changes anything.
         </UndoRow>
       )}
@@ -274,24 +312,25 @@ function Locked({
 }
 
 function CorrectionForm({
-  tx,
+  transaction,
   actions,
   onClose,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   actions: UndoActions;
   onClose: () => void;
 }) {
-  const [category, setCategory] = useState(tx.correction?.toCategory);
+  const [category, setCategory] = useState(transaction.correction?.toCategory);
   const [memo, setMemo] = useState(
-    tx.correction?.memo ?? `Reclass ${tx.cleanMerchant} ${tx.qboEntryId}`,
+    transaction.correction?.memo ??
+      `Reclass ${transaction.cleanMerchant} ${transaction.qboEntryId}`,
   );
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
     if (!category) return;
     setSaving(true);
-    const saved = await actions.saveCorrection(tx.id, { toCategory: category, memo });
+    const saved = await actions.saveCorrection(transaction.id, { toCategory: category, memo });
     setSaving(false);
     if (saved) onClose();
   };
@@ -299,8 +338,8 @@ function CorrectionForm({
   return (
     <div className="space-y-3 border-t border-border pt-3">
       <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Moves ${formatMoney(tx.amount)} to the right category with a journal entry dated today. The
-        bank balance and the original entry don&apos;t change.
+        Moves ${formatMoney(transaction.amount)} to the right category with a journal entry dated
+        today. The bank balance and the original entry don&apos;t change.
       </p>
       <div>
         <span className="block text-[11px] font-medium text-muted-foreground">
@@ -316,7 +355,7 @@ function CorrectionForm({
           </SelectTrigger>
           <SelectContent>
             <div className="max-h-56 overflow-y-auto">
-              {CATEGORIES.filter((c) => c !== tx.proposedCategory).map((c) => (
+              {CATEGORIES.filter((c) => c !== transaction.proposedCategory).map((c) => (
                 <SelectItem key={c} value={c} className="text-xs">
                   {c}
                 </SelectItem>
@@ -357,12 +396,12 @@ function CorrectionForm({
 }
 
 function DraftCorrection({
-  tx,
+  transaction,
   correction,
   actions,
   onEdit,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   correction: NonNullable<Transaction["correction"]>;
   actions: UndoActions;
   onEdit: () => void;
@@ -370,7 +409,7 @@ function DraftCorrection({
   const [posting, setPosting] = useState(false);
   const approve = async () => {
     setPosting(true);
-    await actions.approveCorrection(tx.id);
+    await actions.approveCorrection(transaction.id);
     setPosting(false);
   };
 
@@ -379,12 +418,12 @@ function DraftCorrection({
       <p className="text-[11px] font-semibold text-foreground">
         Draft correction. This is what will post to QuickBooks:
       </p>
-      <JournalLines tx={tx} correction={correction} />
+      <JournalLines transaction={transaction} correction={correction} />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => void actions.discardCorrection(tx.id)}
+          onClick={() => void actions.discardCorrection(transaction.id)}
           className="h-9 rounded-lg"
         >
           Discard
@@ -407,15 +446,15 @@ function DraftCorrection({
 }
 
 function JournalLines({
-  tx,
+  transaction,
   correction,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   correction: NonNullable<Transaction["correction"]>;
 }) {
   // Money in was credited to its category, so moving it runs the other way.
   const [debit, credit] =
-    tx.amount < 0
+    transaction.amount < 0
       ? [correction.toCategory, correction.fromCategory]
       : [correction.fromCategory, correction.toCategory];
   const amount = `$${formatMoney(correction.amount)}`;
@@ -453,16 +492,16 @@ function JournalLines({
 }
 
 /** Where a cleared row's undo stands, in a word or two. Null when nothing has stopped it. */
-export function undoStatus(tx: FeedRow) {
-  if (tx.correction?.status === "draft") return "Correction Drafted";
-  switch (tx.undoBlock?.reason) {
-    case "reconciled":
+export function undoStatus(transaction: FeedRow) {
+  if (transaction.correction?.status === CorrectionStatus.Draft) return "Correction Drafted";
+  switch (transaction.undoBlock?.reason) {
+    case UndoBlockReason.Reconciled:
       return "Reconciled";
-    case "period_closed":
+    case UndoBlockReason.PeriodClosed:
       return "Period Closed";
-    case "edited_in_qbo":
+    case UndoBlockReason.EditedInQbo:
       return "Edited in QBO";
-    case "corrected":
+    case UndoBlockReason.Corrected:
       return "Corrected";
     default:
       return null;
@@ -470,8 +509,10 @@ export function undoStatus(tx: FeedRow) {
 }
 
 /** The icon that goes with `undoStatus`. */
-export function UndoStatusIcon({ tx }: { tx: FeedRow }) {
-  const locked = tx.undoBlock?.reason === "reconciled" || tx.undoBlock?.reason === "period_closed";
-  const Icon = locked && !tx.correction ? Lock : FilePenLine;
+export function UndoStatusIcon({ transaction }: { transaction: FeedRow }) {
+  const locked =
+    transaction.undoBlock?.reason === UndoBlockReason.Reconciled ||
+    transaction.undoBlock?.reason === UndoBlockReason.PeriodClosed;
+  const Icon = locked && !transaction.correction ? Lock : FilePenLine;
   return <Icon className="size-3 shrink-0" />;
 }

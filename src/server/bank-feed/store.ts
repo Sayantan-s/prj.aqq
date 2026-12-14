@@ -1,3 +1,4 @@
+import { ErrorCode } from "@/lib/bank-feed/enums";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,7 +49,7 @@ async function load(): Promise<DemoState | null> {
   }
   if (typeof state?.schemaVersion !== "number") {
     throw new ApiException(
-      "STATE_UNREADABLE",
+      ErrorCode.StateUnreadable,
       "The saved demo data is damaged. Reset the demo to restore it.",
     );
   }

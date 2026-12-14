@@ -9,9 +9,10 @@ import {
   type UpdateTransactionRequest,
   updateTransactionMutation,
 } from "@/lib/api";
-import { ERROR_STATUS } from "@/lib/bank-feed/constants";
+import { ERROR_STATUS } from "@/lib/bank-feed/error-status";
 import { omitKey } from "@/lib/omit-key";
-import type { EditRow } from "./types";
+import { SaveTiming } from "@/lib/bank-feed/enums";
+import type { EditRow } from "@/lib/bank-feed/feed-row";
 
 const TYPING_PAUSE_MS = 400;
 
@@ -85,13 +86,13 @@ export function useRowEdits({
     return entry.saving;
   };
 
-  const edit: EditRow = (id, patch, when = "now") => {
+  const edit: EditRow = (id, patch, when = SaveTiming.Now) => {
     const entry = entries.current.get(id) ?? { patch: {} };
     entries.current.set(id, entry);
     entry.patch = { ...entry.patch, ...patch };
     setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
     window.clearTimeout(entry.timer);
-    if (when === "now") void save(id, true);
+    if (when === SaveTiming.Now) void save(id, true);
     else entry.timer = window.setTimeout(() => void save(id, true), TYPING_PAUSE_MS);
   };
 

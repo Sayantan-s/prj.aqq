@@ -1,4 +1,4 @@
-import type { Category } from "@/lib/bank-feed/contracts";
+import { Category } from "@/lib/bank-feed/enums";
 
 /** Simulated QuickBooks response times, in milliseconds. */
 export const LATENCY_MS = { pull: 2000, approve: 1500, undo: 1300, finishMatch: 800, recheck: 650 };
@@ -30,7 +30,10 @@ interface ScriptedReply {
 
 const DEFAULT_REPLY: ScriptedReply = {
   text: "Office supplies — printer paper and shipping labels for the lab!",
-  suggestion: { category: "Office Supplies", memo: "Client confirmed: printer paper & labels" },
+  suggestion: {
+    category: Category.OfficeSupplies,
+    memo: "Client confirmed: printer paper & labels",
+  },
 };
 
 const REPLIES = new Map<string, ScriptedReply>([
@@ -39,7 +42,7 @@ const REPLIES = new Map<string, ScriptedReply>([
     {
       text: "That $410 Venmo was for temporary weekend catering labor.",
       suggestion: {
-        category: "Professional Services",
+        category: Category.ProfessionalServices,
         memo: "Client confirmed: weekend catering labor",
       },
     },
@@ -49,7 +52,7 @@ const REPLIES = new Map<string, ScriptedReply>([
     {
       text: "Uploaded freight broker invoice #9912 — it was emergency carrier dispatch.",
       suggestion: {
-        category: "Cost of Goods Sold",
+        category: Category.CostOfGoodsSold,
         memo: "Client confirmed: emergency freight dispatch (#9912)",
       },
     },
@@ -59,7 +62,7 @@ const REPLIES = new Map<string, ScriptedReply>([
     {
       text: "That $185 Zelle went to Precision Crown Lab for rush zirconia work.",
       suggestion: {
-        category: "Professional Services",
+        category: Category.ProfessionalServices,
         memo: "Client confirmed: Precision Crown Lab",
       },
     },
@@ -69,7 +72,7 @@ const REPLIES = new Map<string, ScriptedReply>([
     {
       text: "Customs entry #780 belongs to Laredo Cold Shipment #902 (COGS).",
       suggestion: {
-        category: "Cost of Goods Sold",
+        category: Category.CostOfGoodsSold,
         memo: "Client confirmed: Shipment #902 customs",
       },
     },
@@ -79,7 +82,7 @@ const REPLIES = new Map<string, ScriptedReply>([
     {
       text: "Yes, that $950 city permit is for the Fresno microgrid job (COGS).",
       suggestion: {
-        category: "Cost of Goods Sold",
+        category: Category.CostOfGoodsSold,
         memo: "Client confirmed: Fresno microgrid permit",
       },
     },

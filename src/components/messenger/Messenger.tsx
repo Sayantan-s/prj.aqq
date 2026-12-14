@@ -12,11 +12,12 @@ import {
   unwrap,
   useIncomingMessages,
 } from "@/lib/api";
-import { SkeletonText } from "@/components/bank-feed/Skeleton";
+import { SkeletonText } from "@/components/shared/Skeleton";
 import { EASE_OUT } from "@/lib/ease";
 import { omitKey } from "@/lib/omit-key";
+import { parseContact } from "@/lib/bank-feed/contact";
 import { cn } from "@/lib/utils";
-import { draftQuestion, parseContact, type Topic } from "./conversation";
+import { draftQuestion, type Topic } from "./conversation";
 import { Inbox } from "./Inbox";
 import { ThreadSkeleton } from "./skeletons";
 import { type Outgoing, Thread } from "./Thread";

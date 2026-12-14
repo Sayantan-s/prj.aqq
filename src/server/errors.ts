@@ -1,4 +1,5 @@
-import type { ErrorCode, ErrorDetail } from "@/lib/bank-feed/contracts";
+import type { ErrorDetail } from "@/lib/bank-feed/contracts";
+import type { ErrorCode } from "@/lib/bank-feed/enums";
 
 /** A failure that is safe to show to the accountant. */
 export class ApiException extends Error {

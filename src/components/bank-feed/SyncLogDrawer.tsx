@@ -14,11 +14,12 @@ import { useState } from "react";
 import { Drawer } from "@/components/motion/drawer";
 import type { Account, ClientSummary, SyncLog } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { formatSignedMoney } from "./format";
-import { RelativeTime } from "./relative-time";
-import { SkeletonText } from "./Skeleton";
+import { QboCheckStatus, Readiness } from "@/lib/bank-feed/enums";
+import { formatSignedMoney } from "@/lib/bank-feed/money";
+import { RelativeTime } from "@/components/shared/RelativeTime";
+import { SkeletonText } from "@/components/shared/Skeleton";
 import { AccountRowsSkeleton, EntryRowsSkeleton, LogEntriesSkeleton } from "./skeletons";
-import type { FeedRow } from "./types";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 
 /** Approving a batch can clear dozens at once, which would push the activity out of sight. */
 const CLEARED_PREVIEW = 4;
@@ -34,7 +35,7 @@ interface SyncLogDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Opens the row in the inspector, where it can be finished or undone. */
-  onOpenTxDrawer: (txId: string) => void;
+  onOpenTransactionDrawer: (transactionId: string) => void;
   clientName: string;
   accounts: Account[];
   transactions: FeedRow[];
@@ -79,7 +80,7 @@ export function SyncLogDrawer(props: SyncLogDrawerProps) {
 }
 
 function SyncLogContent({
-  onOpenTxDrawer,
+  onOpenTransactionDrawer,
   accounts,
   transactions,
   logs,
@@ -89,7 +90,7 @@ function SyncLogContent({
 }: SyncLogDrawerProps) {
   const [showAllCleared, setShowAllCleared] = useState(false);
 
-  const stuck = transactions.filter((t) => t.readiness === "partial_qbo_match_pending");
+  const stuck = transactions.filter((t) => t.readiness === Readiness.MatchPending);
   const cleared = transactions.filter((t) => t.qboBankRowCleared);
   const shownCleared = showAllCleared ? cleared : cleared.slice(0, CLEARED_PREVIEW);
   const missing = (a: Account) => Math.max(0, a.qboForReviewCount - a.aqqruePulledCount);
@@ -116,13 +117,13 @@ function SyncLogContent({
             stuck.map((t) => (
               <EntryRow
                 key={t.id}
-                tx={t}
+                transaction={t}
                 detail={
-                  t.qboCheckStatus === "unconfirmed_timeout"
+                  t.qboCheckStatus === QboCheckStatus.UnconfirmedTimeout
                     ? "Created. QuickBooks didn't confirm it cleared."
                     : "Created. The bank row still needs matching."
                 }
-                onOpen={onOpenTxDrawer}
+                onOpen={onOpenTransactionDrawer}
               />
             ))
           )}
@@ -163,7 +164,9 @@ function SyncLogContent({
         ) : loading ? (
           <EntryRowsSkeleton count={Math.min(clearedCount, CLEARED_PREVIEW)} />
         ) : (
-          shownCleared.map((t) => <EntryRow key={t.id} tx={t} onOpen={onOpenTxDrawer} />)
+          shownCleared.map((t) => (
+            <EntryRow key={t.id} transaction={t} onOpen={onOpenTransactionDrawer} />
+          ))
         )}
         {clearedCount > CLEARED_PREVIEW && (
           <button
@@ -251,29 +254,31 @@ function Section({
 }
 
 function EntryRow({
-  tx,
+  transaction,
   detail,
   onOpen,
 }: {
-  tx: FeedRow;
+  transaction: FeedRow;
   detail?: string;
-  onOpen: (txId: string) => void;
+  onOpen: (transactionId: string) => void;
 }) {
   return (
     <button
       type="button"
-      onClick={() => onOpen(tx.id)}
+      onClick={() => onOpen(transaction.id)}
       className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs transition-colors duration-150 first:rounded-t-xl last:rounded-b-xl active:bg-foreground/[0.06] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.03]"
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium text-foreground">{tx.cleanMerchant}</span>
+        <span className="block truncate font-medium text-foreground">
+          {transaction.cleanMerchant}
+        </span>
         <span className="block truncate text-[11px] text-muted-foreground">
-          {tx.qboEntryId}
+          {transaction.qboEntryId}
           {detail && ` · ${detail}`}
         </span>
       </span>
       <span className="shrink-0 font-medium text-foreground tabular-nums">
-        {formatSignedMoney(tx.amount)}
+        {formatSignedMoney(transaction.amount)}
       </span>
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
     </button>

@@ -13,11 +13,14 @@ import {
 } from "@/components/agents/message";
 import { MessageBubble, MessageBubbleContent } from "@/components/agents/message-bubble";
 import { MessageScroller } from "@/components/agents/message-scroller";
-import { formatSignedMoney } from "@/components/bank-feed/format";
-import { RelativeTime } from "@/components/bank-feed/relative-time";
+import { formatSignedMoney } from "@/lib/bank-feed/money";
+import { RelativeTime } from "@/components/shared/RelativeTime";
 import { Button } from "@/components/motion/button/base";
 import type { ClientMessage } from "@/lib/api";
-import { formatDate, isClosed, parseContact, statusLabel, type Topic } from "./conversation";
+import { isPostedOrPosting } from "@/lib/bank-feed/row-rules";
+import { parseContact } from "@/lib/bank-feed/contact";
+import { ActionType, MessageSender, Readiness } from "@/lib/bank-feed/enums";
+import { formatDate, statusLabel, type Topic } from "./conversation";
 import { MessagesSkeleton } from "./skeletons";
 
 /** A message on its way to the server, or one that didn't get there. */
@@ -84,7 +87,7 @@ export function Thread({
             {formatDate(topic.date)} · {statusLabel(topic.readiness)}
           </p>
         </div>
-        {topic.readiness !== "client_replied" && (
+        {topic.readiness !== Readiness.ClientReplied && (
           <button
             type="button"
             onClick={onReview}
@@ -112,7 +115,7 @@ export function Thread({
           )}
           <MessageGroup>
             {messages.map((message, index) => {
-              const mine = message.sender === "accountant";
+              const mine = message.sender === MessageSender.Accountant;
               const next = messages[index + 1];
               const endsRun = next?.sender !== message.sender && !(mine && !next && outgoing);
               const day = dayLabel(message.timestamp);
@@ -198,14 +201,16 @@ export function Thread({
         </MessageScroller>
       )}
 
-      {topic.readiness === "client_replied" && !typing && (
+      {topic.readiness === Readiness.ClientReplied && !typing && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-sky-200 bg-sky-50/70 px-4 py-2.5 dark:border-sky-900 dark:bg-sky-950/30">
           <div className="min-w-0">
             <p className="text-[11px] text-muted-foreground">
-              {topic.proposedAction === "categorize" ? "Proposed category" : "Next step"}
+              {topic.proposedAction === ActionType.Categorize ? "Proposed category" : "Next step"}
             </p>
             <p className="truncate text-xs font-semibold text-foreground">
-              {topic.proposedAction === "categorize" ? topic.proposedCategory : "Finish the row"}
+              {topic.proposedAction === ActionType.Categorize
+                ? topic.proposedCategory
+                : "Finish the row"}
             </p>
           </div>
           <Button size="sm" onClick={onReview} className="h-8 shrink-0 rounded-lg px-3 text-xs">
@@ -215,7 +220,7 @@ export function Thread({
         </div>
       )}
 
-      {isClosed(topic.readiness) ? (
+      {isPostedOrPosting(topic) ? (
         <p className="shrink-0 border-t border-border px-4 py-3.5 text-center text-xs text-muted-foreground">
           This row is in QuickBooks, so the chat is closed.
         </p>

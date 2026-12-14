@@ -1,6 +1,8 @@
-import { formatMoney } from "@/components/bank-feed/format";
-import type { FeedRow } from "@/components/bank-feed/types";
+import { parseContact } from "@/lib/bank-feed/contact";
+import { formatMoney } from "@/lib/bank-feed/money";
+import type { FeedRow } from "@/lib/bank-feed/feed-row";
 import type { ClientSummary, Conversation } from "@/lib/api";
+import { InFlightStatus, Readiness } from "@/lib/bank-feed/enums";
 
 /** What a chat is about. A row nobody has written about yet has no conversation on the server. */
 export type Topic = Pick<
@@ -31,23 +33,6 @@ export function toTopic(row: FeedRow, client: ClientSummary): Topic {
   };
 }
 
-/** Splits "Maya Chen (Founder)" into its parts. */
-export function parseContact(contactName: string) {
-  const [, name, role] = /^(.*?)(?: \((.*)\))?$/.exec(contactName) ?? [];
-  const person = name || contactName;
-  const words = person.replace(/^Dr\. /, "").split(" ");
-  return {
-    name: person,
-    role,
-    // "Dr. Kim", but "Maya".
-    greeting: person.startsWith("Dr. ") ? `Dr. ${words.at(-1)}` : words[0],
-    initials: words
-      .map((word) => word[0])
-      .join("")
-      .slice(0, 2),
-  };
-}
-
 const shortDate = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -60,22 +45,15 @@ export function draftQuestion({ contactName, amount, merchant, date }: Topic) {
   return `Hi ${greeting}, what was the $${formatMoney(amount)} ${merchant} charge on ${formatDate(date)} for?`;
 }
 
-const STATUS: Record<Topic["readiness"], string> = {
-  ready: "Ready to approve",
-  needs_choice: "Needs a match",
-  missing_document: "Needs info",
-  waiting_on_client: "Waiting on client",
-  client_replied: "Replied, ready to review",
-  partial_qbo_match_pending: "In QuickBooks, match pending",
-  cleared_in_qbo: "Cleared in QuickBooks",
-  syncing_to_qbo: "Posting to QuickBooks",
-  undoing_qbo: "Undoing in QuickBooks",
+const STATUS_LABELS: Record<Topic["readiness"], string> = {
+  [Readiness.Ready]: "Ready to approve",
+  [Readiness.NeedsChoice]: "Needs a match",
+  [Readiness.MissingDocument]: "Needs info",
+  [Readiness.WaitingOnClient]: "Waiting on client",
+  [Readiness.ClientReplied]: "Replied, ready to review",
+  [Readiness.MatchPending]: "In QuickBooks, match pending",
+  [Readiness.Cleared]: "Cleared in QuickBooks",
+  [InFlightStatus.Syncing]: "Posting to QuickBooks",
+  [InFlightStatus.Undoing]: "Undoing in QuickBooks",
 };
-export const statusLabel = (readiness: Topic["readiness"]) => STATUS[readiness];
-
-/** Once posted, a row can't be changed, so there is nothing left to ask. */
-export const isClosed = (readiness: Topic["readiness"]) =>
-  readiness === "cleared_in_qbo" ||
-  readiness === "partial_qbo_match_pending" ||
-  readiness === "syncing_to_qbo" ||
-  readiness === "undoing_qbo";
+export const statusLabel = (readiness: Topic["readiness"]) => STATUS_LABELS[readiness];
