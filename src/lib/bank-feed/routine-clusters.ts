@@ -104,14 +104,20 @@ export function buildRoutineClusters(transactions: FeedRow[]): RoutineCluster[] 
   );
 }
 
-export function findRoutineCluster(
+/** A row's place among the other charges from its merchant. */
+export interface ClusterPosition {
+  cluster: RoutineCluster;
+  index: number;
+}
+
+/** Null unless the row is one of several: a cluster of one has nothing to step through. */
+export function findClusterPosition(
   clusters: RoutineCluster[],
   transactionId: string | null,
-): { cluster: RoutineCluster; index: number } | null {
-  if (!transactionId) return null;
+): ClusterPosition | null {
   for (const cluster of clusters) {
-    const index = cluster.rows.findIndex((r) => r.id === transactionId);
-    if (index >= 0) return { cluster, index };
+    const index = cluster.rows.findIndex((row) => row.id === transactionId);
+    if (index >= 0) return cluster.rows.length > 1 ? { cluster, index } : null;
   }
   return null;
 }

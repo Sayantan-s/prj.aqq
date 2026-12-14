@@ -1,4 +1,4 @@
-import { BankFeedWorkspace } from "@/components/bank-feed/BankFeedWorkspace";
+import { BankFeedWorkspace } from "@/components/bank-feed/workspace/BankFeedWorkspace";
 import { parsePlace } from "@/lib/bank-feed/place";
 
 // Wait for the URL instead of sending a shell first: the shell could only guess the view, and

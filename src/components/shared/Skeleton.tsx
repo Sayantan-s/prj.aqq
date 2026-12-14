@@ -52,3 +52,6 @@ export function CountSlot({ value, loading = false }: { value: number; loading?:
     </span>
   );
 }
+
+/** Placeholder rows. Their only identity is their position. */
+export const times = (count: number) => Array.from({ length: count }, (_, index) => index);
