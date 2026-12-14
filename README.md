@@ -208,13 +208,28 @@ Both are saved by the API, so the result survives a reload like real data would.
 
 ### Why do notifications have sound?
 
-Pulls and approvals take a moment, so people look away. Sound is one of three ways to notice the result:
+QuickBooks actions take a second or two, and a client's reply can arrive at any time. Sound tells the accountant what happened while they look at something else. There are three sounds, so each can be recognised without reading:
 
-- **Hear it:** success is two rising notes, an error is two falling knocks, and a client reply is a bell. Several at once play one sound, and errors come first.
-- **See it:** every notification has an icon and text, so nothing depends on hearing or colour alone.
-- **Screen readers:** each one is read out without interrupting.
+| Sound | Meaning | Plays when |
+| --- | --- | --- |
+| **Two rising notes** | It worked | Retry or pull finishes, even with no new rows<br>Approved rows clear in QuickBooks<br>Finish Match or Re-check confirms a row<br>A payroll report is attached<br>A correction is posted, or the QuickBooks version is kept<br>An edit is applied to every row from a merchant |
+| **Two falling knocks** | It needs you | An approved row is in QuickBooks but its bank row didn't match<br>Undo is stopped because the entry is locked or was edited in QuickBooks<br>The entry changed again before its QuickBooks version could be kept<br>Any action or save fails, such as a retry |
+| **A bell** | Something changed | A client replies<br>QuickBooks confirms an undo<br>The demo is reset |
 
-A failed match stays on screen until it's dismissed. There is no mute button yet; a real version should have one.
+**What stays silent**
+
+- Clicks, typing, saved edits, and sending a message. The screen already shows these.
+- A reply to the chat that is open, or any reply while the inbox is open.
+- A stopped undo when that row's drawer is open, because the reason is shown there.
+- A message that fails to send. The chat marks it "Not sent".
+
+**Rules**
+
+- **One sound at a time.** If several notifications arrive together, only the most important plays: errors, then successes, then the bell. Approving ten rows makes one sound, not ten.
+- **Never sound alone.** Each of these notifications also has an icon and text, and screen readers announce it without interrupting.
+- **Problems wait.** A failed match stays on screen until it's dismissed, in case the sound was missed.
+
+There is no mute button yet. A real version should have one, because accountants often share an office.
 
 ## Automated checks
 
