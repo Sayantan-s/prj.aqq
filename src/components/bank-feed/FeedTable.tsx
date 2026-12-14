@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, Pencil, Search } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
@@ -10,13 +11,16 @@ import { RefreshButton } from "@/components/motion/refresh-button";
 import { Table, type TableColumn } from "@/components/motion/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import type { Account } from "@/lib/api";
-import { MAX_SEARCH_LENGTH, type TableTab } from "@/lib/bank-feed/place";
+import { EASE_OUT } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 import { formatSignedMoney } from "./format";
 import { CountSlot, SkeletonBlock, SkeletonText } from "./Skeleton";
 import type { FeedRow } from "./types";
 import { undoStatus } from "./UndoPanel";
-import { useRememberedScroll } from "./use-remembered-scroll";
+
+const MAX_SEARCH_LENGTH = 100;
+
+export type TableTab = "all" | "review" | "ready" | "synced";
 
 interface FeedTableProps {
   /** The rows are on their way. The search and filter stay as they were. */
@@ -29,6 +33,8 @@ interface FeedTableProps {
   selectedAccountId: string | "all";
   transactions: FeedRow[];
   selectedTxId: string | null;
+  newRowIds?: ReadonlySet<string>;
+  justArrivedRowIds?: ReadonlySet<string>;
   batchSyncState: ButtonState;
   onOpenTxDrawer: (txId: string) => void;
   onRetryAccountPull: (accountId: string) => Promise<void>;
@@ -47,6 +53,8 @@ export function FeedTable({
   selectedAccountId,
   transactions,
   selectedTxId,
+  newRowIds,
+  justArrivedRowIds,
   batchSyncState,
   onOpenTxDrawer,
   onRetryAccountPull,
@@ -54,10 +62,9 @@ export function FeedTable({
   onToggleSelectAllReady,
   onApproveBatch,
 }: FeedTableProps) {
+  const reduceMotion = useReducedMotion();
   const [tableHeight, setTableHeight] = useState(440);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useRememberedScroll("table", scrollRef);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -197,6 +204,8 @@ export function FeedTable({
         sortValue: (tx) => tx.cleanMerchant.toLowerCase(),
         cell: (tx) => {
           const isSelected = selectedTxId === tx.id;
+          const isNew = newRowIds?.has(tx.id) ?? false;
+          const isJustArrived = justArrivedRowIds?.has(tx.id) ?? false;
           return (
             <button
               type="button"
@@ -211,6 +220,36 @@ export function FeedTable({
                 <span className="truncate text-xs font-semibold text-foreground hover:text-primary hover:underline">
                   {tx.cleanMerchant}
                 </span>
+                <AnimatePresence initial={isJustArrived}>
+                  {isNew && (
+                    <motion.span
+                      key="new-tag"
+                      initial={
+                        reduceMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, scale: 0.92, filter: "blur(2px)" }
+                      }
+                      animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+                      exit={
+                        reduceMotion
+                          ? { opacity: 0, transition: { duration: 0.12 } }
+                          : {
+                              opacity: 0,
+                              scale: 0.94,
+                              filter: "blur(2px)",
+                              transition: { duration: 0.14, ease: EASE_OUT },
+                            }
+                      }
+                      transition={
+                        reduceMotion ? { duration: 0.12 } : { duration: 0.2, ease: EASE_OUT }
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                    >
+                      <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+                      New
+                    </motion.span>
+                  )}
+                </AnimatePresence>
                 {tx.userEdited && (
                   <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
                     <Pencil className="size-2.5" />
@@ -300,10 +339,13 @@ export function FeedTable({
     [
       accountName,
       allReadySelected,
+      justArrivedRowIds,
+      newRowIds,
       onOpenTxDrawer,
       onToggleBulk,
       onToggleSelectAllReady,
       readyInView,
+      reduceMotion,
       selectedTxId,
       someReadySelected,
     ],
@@ -394,7 +436,6 @@ export function FeedTable({
         className={cn("min-h-0 flex-1", loading && "shimmer")}
       >
         <Table
-          scrollRef={scrollRef}
           data={filteredTxs}
           loading={loading}
           columns={columns}
@@ -409,7 +450,9 @@ export function FeedTable({
               ? "bg-primary/[0.06] hover:bg-primary/[0.08]"
               : tx.readiness === "partial_qbo_match_pending"
                 ? "bg-amber-50/50 hover:bg-amber-50 dark:bg-amber-950/20"
-                : undefined
+                : newRowIds?.has(tx.id)
+                  ? "bg-emerald-500/[0.06] duration-300 ease-(--ease-out) hover:bg-emerald-500/[0.09] dark:bg-emerald-500/[0.1]"
+                  : "duration-300 ease-(--ease-out)"
           }
           className="border-0 text-xs"
           emptyState={

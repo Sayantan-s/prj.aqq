@@ -86,7 +86,6 @@ export function Table<T>({
   onDeleteColumn,
   rowHeight = 48,
   height = 440,
-  scrollRef: scrollRefProp,
   overscan = 10,
   onEndReached,
   loading = false,
@@ -99,8 +98,7 @@ export function Table<T>({
 }: TableProps<T>) {
   const t = useMessages("table", tableMessages, labels);
   const reduce = useReducedMotion();
-  const ownScrollRef = useRef<HTMLDivElement>(null);
-  const scrollRef = scrollRefProp ?? ownScrollRef;
+  const scrollRef = useRef<HTMLDivElement>(null);
   const thRefs: HeaderCellRefs = useRef<Record<string, HTMLTableCellElement | null>>({});
 
   const rows = useMemo(

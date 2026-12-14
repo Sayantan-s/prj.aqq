@@ -44,9 +44,7 @@ export function useFocusTrap(
     };
     const closeLayer = openLayer(layer);
     const returnFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!panel.current.contains(document.activeElement)) focusFirstIn(panel.current);
 
     const onFocus = (event: FocusEvent) => {

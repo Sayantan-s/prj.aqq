@@ -9,9 +9,9 @@ export const FOCUSABLE_SELECTOR = [
 
 /** Elements inside `container` that Tab can reach, in DOM order. */
 export function focusablesIn(container: Element | null | undefined) {
-  return Array.from(
-    container?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [],
-  ).filter((element) => element.tabIndex >= 0 && !element.closest("[inert]"));
+  return Array.from(container?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []).filter(
+    (element) => element.tabIndex >= 0 && !element.closest("[inert]"),
+  );
 }
 
 /** Focuses the first tabbable element in `panel`, or the panel itself. */

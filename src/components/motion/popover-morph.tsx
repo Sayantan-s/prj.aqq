@@ -153,8 +153,7 @@ export function MorphPopover({
   const close = useCallback(() => {
     setOpen(false);
     const focused = document.activeElement;
-    const inPanel =
-      focused instanceof HTMLElement && contentRef.current?.contains(focused);
+    const inPanel = focused instanceof HTMLElement && contentRef.current?.contains(focused);
     if (!inPanel) return;
     const restore = trigger ?? (root && root.tabIndex >= 0 ? root : null);
     restore?.focus();
@@ -202,20 +201,13 @@ export interface MorphPopoverTriggerProps {
 export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
   const ctx = useMorphContext("MorphPopoverTrigger");
   const child = children as ReactElement<Record<string, unknown>>;
-  const childOnClick = child?.props?.onClick as
-    | ((e: unknown) => void)
-    | undefined;
-  const childOnKeyDown = child?.props?.onKeyDown as
-    | ((e: unknown) => void)
-    | undefined;
-  const childOnPointerDown = child?.props?.onPointerDown as
-    | ((e: unknown) => void)
-    | undefined;
+  const childOnClick = child?.props?.onClick as ((e: unknown) => void) | undefined;
+  const childOnKeyDown = child?.props?.onKeyDown as ((e: unknown) => void) | undefined;
+  const childOnPointerDown = child?.props?.onPointerDown as ((e: unknown) => void) | undefined;
   // Set by an Enter or Space keydown on the trigger, cleared by a pointer
   // press, read by the click that follows.
   const keyboardRef = useRef(false);
-  const childRef = (child?.props as { ref?: Ref<HTMLElement> } | undefined)
-    ?.ref;
+  const childRef = (child?.props as { ref?: Ref<HTMLElement> } | undefined)?.ref;
   // Register once per actual ref change, not once per open-state render.
   const mergedRef = useMemo(
     () => mergeRefs(childRef, ctx.registerTrigger),
@@ -241,9 +233,7 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
       // keydown on this element. A pointer click counts at least 1, and a
       // scripted click() has no keydown before it. Only a keyboard open
       // moves focus into the panel.
-      const keyboard =
-        keyboardRef.current &&
-        (e as { detail?: number } | undefined)?.detail === 0;
+      const keyboard = keyboardRef.current && (e as { detail?: number } | undefined)?.detail === 0;
       keyboardRef.current = false;
       ctx.armFocusOnOpen(!ctx.open && keyboard);
       ctx.toggle();
@@ -301,9 +291,7 @@ export function MorphPopoverContent(props: MorphPopoverContentProps) {
   useEffect(() => setPortalReady(true), []);
   if (!portalReady) return null;
   return createPortal(
-    <AnimatePresence>
-      {ctx.open && <MorphPopoverSurface {...props} />}
-    </AnimatePresence>,
+    <AnimatePresence>{ctx.open && <MorphPopoverSurface {...props} />}</AnimatePresence>,
     document.body,
   );
 }
@@ -324,11 +312,7 @@ function MorphPopoverSurface({
   const ctx = useMorphContext("MorphPopoverContent");
   const reduce = useReducedMotion() ?? false;
   const [isPresent, safeToRemove] = usePresence();
-  const layout = usePopoverPortalPosition(
-    ctx.triggerRef,
-    ctx.contentRef,
-    isPresent,
-  );
+  const layout = usePopoverPortalPosition(ctx.triggerRef, ctx.contentRef, isPresent);
 
   const preferredLeft = layout
     ? align === "end"
@@ -341,49 +325,30 @@ function MorphPopoverSurface({
   const below = layout
     ? Math.max(
         0,
-        window.innerHeight -
-          layout.trigger.top -
-          layout.trigger.height -
-          sideOffset -
-          gutter,
+        window.innerHeight - layout.trigger.top - layout.trigger.height - sideOffset - gutter,
       )
     : 0;
-  const above = layout
-    ? Math.max(0, layout.trigger.top - sideOffset - gutter)
-    : 0;
+  const above = layout ? Math.max(0, layout.trigger.top - sideOffset - gutter) : 0;
   const requestedSpace = side === "bottom" ? below : above;
   const otherSpace = side === "bottom" ? above : below;
   const resolvedSide =
-    layout &&
-    layout.content.height > requestedSpace &&
-    otherSpace > requestedSpace
+    layout && layout.content.height > requestedSpace && otherSpace > requestedSpace
       ? side === "bottom"
         ? "top"
         : "bottom"
       : side;
   const availableHeight = resolvedSide === "bottom" ? below : above;
   const left = layout
-    ? Math.max(
-        gutter,
-        Math.min(
-          preferredLeft,
-          window.innerWidth - layout.content.width - gutter,
-        ),
-      )
+    ? Math.max(gutter, Math.min(preferredLeft, window.innerWidth - layout.content.width - gutter))
     : 0;
   const top = layout
     ? resolvedSide === "bottom"
       ? layout.trigger.top + layout.trigger.height + sideOffset
-      : Math.max(
-          gutter,
-          layout.trigger.top - layout.content.height - sideOffset,
-        )
+      : Math.max(gutter, layout.trigger.top - layout.content.height - sideOffset)
     : 0;
 
   const progress = useMotionValue(0);
-  const clipPath = useTransform(progress, (p) =>
-    clipAt(resolvedSide, align, radius, 92 * (1 - p)),
-  );
+  const clipPath = useTransform(progress, (p) => clipAt(resolvedSide, align, radius, 92 * (1 - p)));
   const surfaceOpacity = useTransform(progress, [0, 0.15], [0, 1]);
   // Reduced motion has no travel, so a short fade carries the whole entrance
   // and exit on its own.
@@ -391,13 +356,7 @@ function MorphPopoverSurface({
   const ready = layout !== null;
   const focusedOnOpen = useRef(false);
   useEffect(() => {
-    if (
-      !ready ||
-      !isPresent ||
-      focusedOnOpen.current ||
-      !ctx.contentRef.current
-    )
-      return;
+    if (!ready || !isPresent || focusedOnOpen.current || !ctx.contentRef.current) return;
     focusedOnOpen.current = true;
     onOpenAutoFocus?.(ctx.contentRef.current);
   }, [ready, isPresent, ctx.contentRef, onOpenAutoFocus]);
@@ -458,8 +417,7 @@ function MorphPopoverSurface({
     const wrapper = panel?.parentElement;
     if (!panel || !wrapper) return;
     const from = document.activeElement;
-    const unmoved = () =>
-      document.activeElement === from || document.activeElement === panel;
+    const unmoved = () => document.activeElement === from || document.activeElement === panel;
     // The selector also matches elements focus() refuses: a hidden input, a
     // disabled button that carries a tabindex, anything under display: none.
     // Keep the first candidate that takes focus, else hold it on the panel.
@@ -530,7 +488,7 @@ function MorphPopoverSurface({
         className={cn(
           // The panel holds focus when nothing inside it can. An inset ring
           // stays inside the clip that would cut off an outline.
-          "border border-border bg-background outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "border border-border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
           className,
         )}
       >

@@ -24,12 +24,12 @@ export function SkeletonRows<T>({
           {columns.map((column) => (
             <td key={column.key} className={cn("px-4", alignText(column.align))}>
               {column.skeleton ?? (
-              <div
-                className={cn(
-                  "h-3 animate-pulse rounded-full bg-muted",
-                  column.align === "right" ? "ml-auto w-10" : "w-2/3",
-                )}
-              />
+                <div
+                  className={cn(
+                    "h-3 animate-pulse rounded-full bg-muted",
+                    column.align === "right" ? "ml-auto w-10" : "w-2/3",
+                  )}
+                />
               )}
             </td>
           ))}

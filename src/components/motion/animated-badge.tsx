@@ -1,15 +1,7 @@
 "use client";
 // beui.dev/components/motion/animated-badge
 
-import {
-  AlertTriangle,
-  Check,
-  Circle,
-  Info,
-  LoaderCircle,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { AlertTriangle, Check, Circle, Info, LoaderCircle, X, type LucideIcon } from "lucide-react";
 import {
   AnimatePresence,
   motion,
@@ -21,20 +13,11 @@ import type { ReactNode } from "react";
 import { EASE_IN_OUT, EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 
-export type AnimatedBadgeStatus =
-  | "neutral"
-  | "info"
-  | "success"
-  | "warning"
-  | "danger"
-  | "loading";
+export type AnimatedBadgeStatus = "neutral" | "info" | "success" | "warning" | "danger" | "loading";
 
 export type AnimatedBadgeSize = "sm" | "md";
 
-export interface AnimatedBadgeProps extends Omit<
-  HTMLMotionProps<"span">,
-  "children"
-> {
+export interface AnimatedBadgeProps extends Omit<HTMLMotionProps<"span">, "children"> {
   /** Sets the color and default icon; changing it rolls the icon. Default: "neutral" */
   status?: AnimatedBadgeStatus;
   /** Badge height, padding and text size. Default: "md" */
@@ -144,9 +127,7 @@ export function AnimatedBadge({
   const hasLabel = children != null && typeof children !== "boolean" && children !== "";
   const resolvedContentKey =
     contentKey ??
-    (typeof children === "string" || typeof children === "number"
-      ? children
-      : status);
+    (typeof children === "string" || typeof children === "number" ? children : status);
 
   return (
     <motion.span
@@ -154,7 +135,7 @@ export function AnimatedBadge({
       transition={SPRING_LAYOUT}
       style={style}
       className={cn(
-        "relative inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full border font-medium tabular-nums",
+        "relative inline-flex shrink-0 items-center overflow-hidden rounded-full border font-medium whitespace-nowrap tabular-nums",
         "transition-colors duration-300",
         STATUS_CLASS[status],
         SIZE_CLASS[size],

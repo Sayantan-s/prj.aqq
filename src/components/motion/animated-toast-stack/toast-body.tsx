@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  Bell,
-  Check,
-  Info,
-  LoaderCircle,
-  type LucideIcon,
-  X,
-} from "lucide-react";
+import { AlertCircle, Bell, Check, Info, LoaderCircle, type LucideIcon, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { Tooltip } from "@/components/motion/tooltip";
@@ -119,7 +111,7 @@ export function ToastBody({
 
   const count =
     others > 0 ? (
-      <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+      <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-foreground/[0.06] px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums">
         <span aria-hidden="true">+{others}</span>
         <span className="sr-only">{moreLabel}</span>
       </span>
@@ -130,11 +122,20 @@ export function ToastBody({
       // At least the 40px pill; a long title grows it to two lines.
       <div className="flex min-h-10 items-center gap-2 py-1.5 pr-3 pl-1.5">
         {chip}
-        <span className={cn("relative min-w-0 max-w-[15rem] text-sm font-medium leading-5 text-foreground", classNames?.title)}>
+        <span
+          className={cn(
+            "relative max-w-[15rem] min-w-0 text-sm leading-5 font-medium text-foreground",
+            classNames?.title,
+          )}
+        >
           {/* The clamp sits on the block that holds the text: set on the outer
               span, it would clip the block child with no ellipsis. Two lines,
               like the description; break-words keeps a long key inside. */}
-          <Swap id={`${status}-${String(toast.title)}`} reduce={reduce} className="line-clamp-2 min-w-0 break-words">
+          <Swap
+            id={`${status}-${String(toast.title)}`}
+            reduce={reduce}
+            className="line-clamp-2 min-w-0 break-words"
+          >
             {toast.title}
           </Swap>
         </span>
@@ -152,7 +153,12 @@ export function ToastBody({
         {/* Top-aligned so the count stays on the first line of a two-line title. */}
         <div className="relative flex min-w-0 items-start gap-1.5">
           <Swap id={`${status}-${String(toast.title)}`} reduce={reduce}>
-            <span className={cn("line-clamp-2 break-words text-sm font-medium leading-5 text-foreground", classNames?.title)}>
+            <span
+              className={cn(
+                "line-clamp-2 text-sm leading-5 font-medium break-words text-foreground",
+                classNames?.title,
+              )}
+            >
               {toast.title}
             </span>
           </Swap>

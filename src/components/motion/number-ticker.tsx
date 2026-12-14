@@ -105,10 +105,7 @@ export function NumberTicker({
   }, [armed, entered, duration, stagger, glyphs.length]);
 
   return (
-    <span
-      ref={containerRef}
-      className={cn("inline-flex items-baseline tabular-nums", className)}
-    >
+    <span ref={containerRef} className={cn("inline-flex items-baseline tabular-nums", className)}>
       <span className="sr-only">{readableText}</span>
       <span aria-hidden="true" className="inline-flex items-baseline">
         {/* whitespace-pre: a flex row drops the leading space of " people",
@@ -184,10 +181,7 @@ function Digit({
     // lines up with surrounding text; clip-path clips the rolling column
     // without moving that baseline the way overflow: hidden would.
     <span
-      className={cn(
-        "relative inline-block text-center [clip-path:inset(0)]",
-        className,
-      )}
+      className={cn("relative inline-block text-center [clip-path:inset(0)]", className)}
       style={{
         height: `${DIGIT_HEIGHT_EM}em`,
         lineHeight: `${DIGIT_HEIGHT_EM}em`,
@@ -199,18 +193,11 @@ function Digit({
         ref={columnRef}
         initial={{ y: 0 }}
         animate={{ y: `-${digit * DIGIT_HEIGHT_EM}em` }}
-        transition={
-          reduce
-            ? { duration: 0 }
-            : { duration, delay, ease: EASE_OUT }
-        }
+        transition={reduce ? { duration: 0 } : { duration, delay, ease: EASE_OUT }}
         className="absolute inset-x-0 top-0 flex flex-col items-center will-change-[transform,filter]"
       >
         {DIGITS.map((n) => (
-          <span
-            key={n}
-            className="flex h-[1.1em] items-center justify-center leading-none"
-          >
+          <span key={n} className="flex h-[1.1em] items-center justify-center leading-none">
             {n}
           </span>
         ))}

@@ -1,0 +1,116 @@
+import type { Category } from "@/lib/api";
+import type { FeedRow } from "@/components/bank-feed/types";
+
+export interface RoutineCluster {
+  key: string;
+  merchant: string;
+  category: Category;
+  rows: FeedRow[];
+  selectedIds: string[];
+  totalAmount: number;
+  minAmount: number;
+  maxAmount: number;
+  lowestConfidence: number;
+  editedCount: number;
+  outlierIds: ReadonlySet<string>;
+}
+
+/** Strips generated filler suffixes such as " (#12)" so recurring merchant rules cluster together. */
+export function normalizeRoutineMerchant(
+  tx: Pick<FeedRow, "cleanMerchant" | "vendorName">,
+): string {
+  const base = tx.cleanMerchant.replace(/\s*\(#\d+\)$/, "").trim();
+  return base || tx.vendorName.trim() || tx.cleanMerchant;
+}
+
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].toSorted((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+/**
+ * Groups ready routine categorizations by normalized merchant so high-volume accounts read as a
+ * handful of recurring vendor rules instead of dozens of flat rows, and editing one row's category
+ * keeps it in the cluster so the edit can be applied to the rest.
+ */
+export function buildRoutineClusters(transactions: FeedRow[]): RoutineCluster[] {
+  const groups = new Map<string, { merchant: string; rows: FeedRow[] }>();
+
+  for (const tx of transactions) {
+    if (tx.readiness !== "ready" || tx.proposedAction !== "categorize") continue;
+    const merchant = normalizeRoutineMerchant(tx);
+    const key = merchant.toLowerCase();
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(tx);
+    } else {
+      groups.set(key, { merchant, rows: [tx] });
+    }
+  }
+
+  const clusters: RoutineCluster[] = [];
+
+  for (const [key, { merchant, rows }] of groups) {
+    const sortedRows = [...rows].toSorted(
+      (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
+    );
+    const categoryCounts = new Map<Category, number>();
+    for (const row of sortedRows) {
+      categoryCounts.set(row.proposedCategory, (categoryCounts.get(row.proposedCategory) ?? 0) + 1);
+    }
+    const category =
+      [...categoryCounts.entries()].toSorted((a, b) => b[1] - a[1])[0]?.[0] ??
+      sortedRows[0].proposedCategory;
+    const amounts = sortedRows.map((r) => Math.abs(r.amount));
+    const typical = median(amounts);
+    const outlierThreshold = Math.max(25, typical * 0.35);
+
+    const outlierIds = new Set<string>();
+    if (sortedRows.length >= 3) {
+      for (const row of sortedRows) {
+        if (Math.abs(Math.abs(row.amount) - typical) > outlierThreshold) {
+          outlierIds.add(row.id);
+        }
+      }
+    }
+
+    const totalAmount = amounts.reduce((sum, a) => sum + a, 0);
+    const minAmount = Math.min(...amounts);
+    const maxAmount = Math.max(...amounts);
+    const lowestConfidence = Math.min(...sortedRows.map((r) => r.aiConfidence));
+    const editedCount = sortedRows.filter((r) => r.userEdited).length;
+    const selectedIds = sortedRows.filter((r) => r.selectedForBulk).map((r) => r.id);
+
+    clusters.push({
+      key,
+      merchant,
+      category,
+      rows: sortedRows,
+      selectedIds,
+      totalAmount,
+      minAmount,
+      maxAmount,
+      lowestConfidence,
+      editedCount,
+      outlierIds,
+    });
+  }
+
+  return clusters.toSorted(
+    (a, b) => b.rows.length - a.rows.length || b.totalAmount - a.totalAmount,
+  );
+}
+
+export function findRoutineCluster(
+  clusters: RoutineCluster[],
+  txId: string | null,
+): { cluster: RoutineCluster; index: number } | null {
+  if (!txId) return null;
+  for (const cluster of clusters) {
+    const index = cluster.rows.findIndex((r) => r.id === txId);
+    if (index >= 0) return { cluster, index };
+  }
+  return null;
+}

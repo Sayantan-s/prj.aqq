@@ -20,11 +20,7 @@ import { closeSound } from "@/lib/sounds/close";
 import { openSound } from "@/lib/sounds/open";
 import { selectSound } from "@/lib/sounds/select";
 import { cn } from "@/lib/utils";
-import {
-  type ComboboxMessages,
-  type ComboboxTranslate,
-  comboboxMessages,
-} from "./messages";
+import { type ComboboxMessages, type ComboboxTranslate, comboboxMessages } from "./messages";
 import {
   defaultOptionFilter,
   type OptionFilter,
@@ -174,9 +170,7 @@ export function Combobox({
       }
       if (!next) updateQuery("");
       if (restoreFocus)
-        requestAnimationFrame(() =>
-          inputRef.current?.focus({ preventScroll: true }),
-        );
+        requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     },
     [disabled, onOpenChange, open, openControlled, updateQuery, playOpen, playClose],
   );
@@ -212,9 +206,7 @@ export function Combobox({
 
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() =>
-      inputRef.current?.focus({ preventScroll: true }),
-    );
+    const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
@@ -242,8 +234,7 @@ export function Combobox({
       selectActive,
       registerItem,
       unregisterItem,
-      labelFor: (itemValue) =>
-        itemValue === undefined ? undefined : items.get(itemValue)?.label,
+      labelFor: (itemValue) => (itemValue === undefined ? undefined : items.get(itemValue)?.label),
       isVisible: (itemValue) => !listQuery.trim() || visibleValues.has(itemValue),
       hasVisibleItems: (groupId) => visibleGroupIds.has(groupId),
       visibleCount,

@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import type { TableMessages } from "./messages";
 
 export type SortDirection = "asc" | "desc";
@@ -80,8 +80,6 @@ export interface TableProps<T> {
   rowHeight?: number;
   /** Scroll viewport height in px. */
   height?: number;
-  /** Receives the element that scrolls, to read or set its position. */
-  scrollRef?: RefObject<HTMLDivElement | null>;
   /** Rows rendered above/below the viewport. */
   overscan?: number;
   /** Fires when the viewport scrolls near the bottom - load the next page. */

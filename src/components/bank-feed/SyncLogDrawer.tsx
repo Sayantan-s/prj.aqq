@@ -1,19 +1,40 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Clock, Database, X } from "lucide-react";
-import { AnimatedBadge } from "@/components/motion/animated-badge";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Database,
+  type LucideIcon,
+  UserRound,
+  X,
+} from "lucide-react";
+import { useState } from "react";
 import { Drawer } from "@/components/motion/drawer";
 import type { Account, ClientSummary, SyncLog } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatSignedMoney } from "./format";
 import { RelativeTime } from "./relative-time";
-import { SkeletonBlock, SkeletonText } from "./Skeleton";
-import { BalanceRowsSkeleton, LogEntriesSkeleton } from "./skeletons";
+import { SkeletonText } from "./Skeleton";
+import { AccountRowsSkeleton, EntryRowsSkeleton, LogEntriesSkeleton } from "./skeletons";
 import type { FeedRow } from "./types";
+
+/** Approving a batch can clear dozens at once, which would push the activity out of sight. */
+const CLEARED_PREVIEW = 4;
+
+const ACTORS: Record<SyncLog["actor"], { icon: LucideIcon; label: string; className: string }> = {
+  fault: { icon: AlertTriangle, label: "Problem", className: "text-amber-600" },
+  qbo_api: { icon: CheckCircle2, label: "QuickBooks", className: "text-primary" },
+  accountant: { icon: UserRound, label: "Accountant or client", className: "text-foreground" },
+  aqqrue_sync: { icon: Clock, label: "Aqqrue", className: "text-muted-foreground" },
+};
 
 interface SyncLogDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens the row in the inspector, where it can be finished or undone. */
+  onOpenTxDrawer: (txId: string) => void;
   clientName: string;
   accounts: Account[];
   transactions: FeedRow[];
@@ -23,10 +44,42 @@ interface SyncLogDrawerProps {
   logsLoading: boolean;
 }
 
-export function SyncLogDrawer({
-  open,
-  onOpenChange,
-  clientName,
+export function SyncLogDrawer(props: SyncLogDrawerProps) {
+  const { open, onOpenChange, clientName } = props;
+  return (
+    <Drawer
+      open={open}
+      onOpenChange={onOpenChange}
+      side="right"
+      ariaLabel="QuickBooks sync log"
+      className="w-full max-w-[540px] overflow-hidden p-0"
+    >
+      <div className="flex h-full flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-card/60 px-6 py-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Database className="size-4 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">QuickBooks Sync Log</h2>
+              <p className="h-[1lh] truncate text-[11px] text-muted-foreground">{clientName}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close sync log"
+            className="flex size-8 shrink-0 press items-center justify-center rounded-lg border border-border bg-background text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+        <SyncLogContent {...props} />
+      </div>
+    </Drawer>
+  );
+}
+
+function SyncLogContent({
+  onOpenTxDrawer,
   accounts,
   transactions,
   logs,
@@ -34,184 +87,199 @@ export function SyncLogDrawer({
   loading,
   logsLoading,
 }: SyncLogDrawerProps) {
-  // Until the client's summary arrives, expect a couple, so the log below doesn't get pushed down.
-  const faultCount = stats?.qboFaultCount ?? 2;
-  const forReview = transactions.filter((t) => !t.qboBankRowCleared);
-  const categorized = transactions.filter((t) => t.qboBankRowCleared);
-  const partialFaults = transactions.filter((t) => t.readiness === "partial_qbo_match_pending");
+  const [showAllCleared, setShowAllCleared] = useState(false);
+
+  const stuck = transactions.filter((t) => t.readiness === "partial_qbo_match_pending");
+  const cleared = transactions.filter((t) => t.qboBankRowCleared);
+  const shownCleared = showAllCleared ? cleared : cleared.slice(0, CLEARED_PREVIEW);
+  const missing = (a: Account) => Math.max(0, a.qboForReviewCount - a.aqqruePulledCount);
+  const pulled = accounts.reduce((sum, a) => sum + a.aqqruePulledCount, 0);
+  const expected = accounts.reduce((sum, a) => sum + a.qboForReviewCount, 0);
+  const sortedAccounts = accounts.toSorted((a, b) => missing(b) - missing(a));
+
+  // Until the client's summary arrives, expect a couple, so what's below doesn't get pushed down.
+  const stuckCount = loading ? (stats?.qboFaultCount ?? 2) : stuck.length;
+  const clearedCount = loading ? (stats?.clearedCount ?? CLEARED_PREVIEW) : cleared.length;
 
   return (
-    <Drawer
-      open={open}
-      onOpenChange={onOpenChange}
-      side="right"
-      ariaLabel="QuickBooks sync log and mirror"
-      className="w-full max-w-[540px] overflow-hidden p-0"
-    >
-      <div className="flex h-full flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border bg-card/60 px-6 py-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Database className="size-4 shrink-0 text-primary" />
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold text-foreground">
-                QuickBooks Sync Log &amp; State {clientName && `(${clientName})`}
-              </h2>
-              <p className="truncate text-[11px] text-muted-foreground">
-                Live verification of QBO &ldquo;For Review&rdquo; vs. &ldquo;Categorized&rdquo;
-              </p>
+    <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5" data-drawer-no-drag>
+      {stuckCount > 0 && (
+        <Section
+          title="In QuickBooks, not cleared yet"
+          value={stuckCount}
+          loading={loading}
+          tone="amber"
+        >
+          {loading ? (
+            <EntryRowsSkeleton count={stuckCount} />
+          ) : (
+            stuck.map((t) => (
+              <EntryRow
+                key={t.id}
+                tx={t}
+                detail={
+                  t.qboCheckStatus === "unconfirmed_timeout"
+                    ? "Created. QuickBooks didn't confirm it cleared."
+                    : "Created. The bank row still needs matching."
+                }
+                onOpen={onOpenTxDrawer}
+              />
+            ))
+          )}
+        </Section>
+      )}
+
+      <Section
+        title="Rows pulled from QuickBooks"
+        value={`${pulled} of ${expected}`}
+        loading={loading}
+      >
+        {loading ? (
+          <AccountRowsSkeleton count={stats?.accountCount} />
+        ) : (
+          sortedAccounts.map((account) => (
+            <div
+              key={account.id}
+              className="flex items-center gap-2 px-3.5 py-2 text-xs tabular-nums"
+            >
+              <span className="truncate font-medium text-foreground">{account.name}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{account.mask}</span>
+              <span className="ml-auto shrink-0 text-muted-foreground">
+                {missing(account) > 0 && (
+                  <span className="mr-2 font-semibold text-amber-700 dark:text-amber-400">
+                    {missing(account)} missing
+                  </span>
+                )}
+                {account.aqqruePulledCount} of {account.qboForReviewCount}
+              </span>
             </div>
-          </div>
+          ))
+        )}
+      </Section>
+
+      <Section title="Cleared in QuickBooks" value={clearedCount} loading={loading}>
+        {clearedCount === 0 ? (
+          <Empty>Approved rows appear here once QuickBooks confirms them.</Empty>
+        ) : loading ? (
+          <EntryRowsSkeleton count={Math.min(clearedCount, CLEARED_PREVIEW)} />
+        ) : (
+          shownCleared.map((t) => <EntryRow key={t.id} tx={t} onOpen={onOpenTxDrawer} />)
+        )}
+        {clearedCount > CLEARED_PREVIEW && (
           <button
             type="button"
-            onClick={() => onOpenChange(false)}
-            aria-label="Close sync log"
-            className="flex size-8 shrink-0 press items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:text-foreground"
+            disabled={loading}
+            aria-expanded={showAllCleared}
+            onClick={() => setShowAllCleared((all) => !all)}
+            className="w-full rounded-b-xl px-3.5 py-2 text-left text-xs font-medium text-primary transition-colors duration-150 active:bg-muted [@media(hover:hover)_and_(pointer:fine)]:hover:bg-card"
           >
-            <X className="size-4" />
+            {showAllCleared ? "Show fewer" : `Show all ${clearedCount}`}
           </button>
-        </div>
+        )}
+      </Section>
 
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5" data-drawer-no-drag>
-          {/* Two-Bucket QBO Summary */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-xl border border-border bg-card/50 p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-muted-foreground uppercase">
-                  QBO: For Review
-                </span>
-                {loading ? (
-                  <SkeletonBlock className="h-6 w-11 rounded-full" />
-                ) : (
-                  <AnimatedBadge status="neutral" size="sm">
-                    {forReview.length}
-                  </AnimatedBadge>
-                )}
-              </div>
-              <div className={cn("mt-2.5 space-y-1.5", loading && "shimmer")} aria-busy={loading}>
-                {loading ? (
-                  <BalanceRowsSkeleton count={stats?.accountCount} />
-                ) : (
-                  accounts.map((acc) => (
-                    <div
-                      key={acc.id}
-                      className="flex items-center justify-between rounded-md bg-background px-2 py-1 text-[11px]"
-                    >
-                      <span className="truncate text-foreground">{acc.name.split(" ")[0]}</span>
-                      <span className="font-mono font-semibold text-muted-foreground">
-                        {acc.aqqruePulledCount}/{acc.qboForReviewCount}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-emerald-300 bg-emerald-50/40 p-3.5 dark:border-emerald-900 dark:bg-emerald-950/20">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-emerald-800 uppercase dark:text-emerald-300">
-                  QBO: Categorized
-                </span>
-                {loading ? (
-                  <SkeletonBlock className="h-6 w-11 rounded-full" />
-                ) : (
-                  <AnimatedBadge status="success" size="sm">
-                    {categorized.length}
-                  </AnimatedBadge>
-                )}
-              </div>
-              <div className="mt-2.5 max-h-32 space-y-1.5 overflow-y-auto">
-                {loading ? (
-                  <BalanceRowsSkeleton count={2} />
-                ) : categorized.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">
-                    Approved items appear here once QBO confirms clearing.
+      <Section title="Activity" loading={logsLoading}>
+        {logsLoading && <LogEntriesSkeleton />}
+        {!logsLoading && logs.length === 0 && (
+          <Empty>Nothing yet. Pulls, approvals and undos are recorded here.</Empty>
+        )}
+        {logs.map((log) => {
+          const { icon: Icon, label, className } = ACTORS[log.actor];
+          return (
+            <div key={log.id} className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs">
+              <Icon aria-hidden className={cn("mt-px size-3.5 shrink-0", className)} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="min-w-0 font-semibold text-pretty break-words text-foreground">
+                    <span className="sr-only">{label}: </span>
+                    {log.title}
                   </p>
-                ) : (
-                  categorized.map((t) => (
-                    <div
-                      key={t.id}
-                      className="flex items-center justify-between rounded-md bg-background px-2 py-1 text-[11px]"
-                    >
-                      <span className="truncate font-medium text-foreground">
-                        {t.cleanMerchant}
-                      </span>
-                      <span className="font-mono text-[10px] text-primary">{t.qboEntryId}</span>
-                    </div>
-                  ))
-                )}
+                  <span
+                    title={new Date(log.timestamp).toLocaleString()}
+                    className="shrink-0 text-[10px] text-muted-foreground tabular-nums"
+                  >
+                    <RelativeTime value={log.timestamp} />
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed break-words text-muted-foreground">
+                  {log.detail}
+                </p>
               </div>
             </div>
-          </div>
-
-          {loading && faultCount > 0 && (
-            <div className="shimmer rounded-xl border border-border p-3.5 text-xs">
-              <SkeletonText className="w-48" />
-              {Array.from({ length: faultCount }, (_, fault) => (
-                <div key={fault} className="mt-1 text-[11px]">
-                  <SkeletonText className="w-40" />
-                  <SkeletonText className="w-4/5" />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {partialFaults.length > 0 && (
-            <div className="rounded-xl border border-amber-400 bg-amber-50/70 p-3.5 text-xs dark:bg-amber-950/20">
-              <p className="font-semibold text-amber-900 dark:text-amber-200">
-                Stuck Between API &amp; Feed ({partialFaults.length})
-              </p>
-              {partialFaults.map((t) => (
-                <div key={t.id} className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                  <p className="truncate font-medium">
-                    {t.cleanMerchant} ({formatSignedMoney(t.amount)})
-                  </p>
-                  <p className="truncate">
-                    {t.qboEntryId} created in ledger, bank row match pending.
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Chronological Audit Log */}
-          <div>
-            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Sync &amp; Audit Events
-            </h3>
-            <div
-              aria-busy={logsLoading}
-              className={cn(
-                "mt-2 divide-y divide-border rounded-xl border border-border bg-background",
-                logsLoading && "shimmer",
-              )}
-            >
-              {logsLoading && <LogEntriesSkeleton />}
-              {logs.map((log) => (
-                <div key={log.id} className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs">
-                  {log.actor === "fault" ? (
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                  ) : log.actor === "qbo_api" ? (
-                    <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                  ) : (
-                    <Clock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-foreground">{log.title}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        <RelativeTime value={log.timestamp} />
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                      {log.detail}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </Drawer>
+          );
+        })}
+      </Section>
+    </div>
   );
+}
+
+function Section({
+  title,
+  value,
+  loading,
+  tone = "neutral",
+  children,
+}: {
+  title: string;
+  value?: React.ReactNode;
+  loading: boolean;
+  tone?: "neutral" | "amber";
+  children: React.ReactNode;
+}) {
+  return (
+    <section>
+      <div className="flex h-[1lh] items-center justify-between gap-3 text-xs">
+        <h3 className="font-semibold text-foreground">{title}</h3>
+        <span className="text-muted-foreground tabular-nums">
+          {loading ? value !== undefined && <SkeletonText className="w-12" /> : value}
+        </span>
+      </div>
+      <div
+        aria-busy={loading}
+        className={cn(
+          "mt-2 divide-y rounded-xl border",
+          tone === "amber"
+            ? "divide-amber-300/60 border-amber-300 bg-amber-50/60 dark:divide-amber-900 dark:border-amber-900 dark:bg-amber-950/20"
+            : "divide-border border-border bg-background",
+          loading && "shimmer",
+        )}
+      >
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function EntryRow({
+  tx,
+  detail,
+  onOpen,
+}: {
+  tx: FeedRow;
+  detail?: string;
+  onOpen: (txId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(tx.id)}
+      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs transition-colors duration-150 first:rounded-t-xl last:rounded-b-xl active:bg-foreground/[0.06] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.03]"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-foreground">{tx.cleanMerchant}</span>
+        <span className="block truncate text-[11px] text-muted-foreground">
+          {tx.qboEntryId}
+          {detail && ` · ${detail}`}
+        </span>
+      </span>
+      <span className="shrink-0 font-medium text-foreground tabular-nums">
+        {formatSignedMoney(tx.amount)}
+      </span>
+      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="px-3.5 py-3 text-[11px] text-muted-foreground">{children}</p>;
 }

@@ -2,7 +2,16 @@
 // beui.dev/components/motion/tabs
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { cancelFrame, frame, motion, MotionConfig, useReducedMotion, useSpring, type MotionValue, type Transition } from "motion/react";
+import {
+  cancelFrame,
+  frame,
+  motion,
+  MotionConfig,
+  useReducedMotion,
+  useSpring,
+  type MotionValue,
+  type Transition,
+} from "motion/react";
 import {
   createContext,
   useCallback,
@@ -173,8 +182,14 @@ export function Tabs<T extends string = string>({
     tabStop = enabled.some(([tab]) => tab === current) ? current : (enabled[0]?.[0] ?? "");
   }
   const baseId = useId();
-  const tabId = useCallback((tab: string) => `${baseId}-tab-${tab.replace(/[^\w-]/g, "_")}`, [baseId]);
-  const panelId = useCallback((tab: string) => `${baseId}-panel-${tab.replace(/[^\w-]/g, "_")}`, [baseId]);
+  const tabId = useCallback(
+    (tab: string) => `${baseId}-tab-${tab.replace(/[^\w-]/g, "_")}`,
+    [baseId],
+  );
+  const panelId = useCallback(
+    (tab: string) => `${baseId}-panel-${tab.replace(/[^\w-]/g, "_")}`,
+    [baseId],
+  );
   const contextValue = useMemo(
     () => ({
       value: current,
@@ -195,7 +210,24 @@ export function Tabs<T extends string = string>({
       panelId,
       t,
     }),
-    [current, icons, layoutId, setValue, variant, track, placed, tabStop, registerTab, unregisterTab, panels, registerPanel, unregisterPanel, tabId, panelId, t],
+    [
+      current,
+      icons,
+      layoutId,
+      setValue,
+      variant,
+      track,
+      placed,
+      tabStop,
+      registerTab,
+      unregisterTab,
+      panels,
+      registerPanel,
+      unregisterPanel,
+      tabId,
+      panelId,
+      t,
+    ],
   );
   return (
     <MotionConfig transition={reduce ? { duration: 0 } : transition}>
@@ -245,26 +277,42 @@ export function TabsList({
     const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
     const rtl = getComputedStyle(viewport).direction === "rtl";
     // Modern browsers expose negative scrollLeft in RTL. Clamp rubber-banding.
-    const fromLeft = Math.max(0, Math.min(max, rtl ? max + viewport.scrollLeft : viewport.scrollLeft));
+    const fromLeft = Math.max(
+      0,
+      Math.min(max, rtl ? max + viewport.scrollLeft : viewport.scrollLeft),
+    );
     const next = { overflow, left: fromLeft > 1, right: fromLeft < max - 1 };
-    setEdges((previous) => previous.overflow === next.overflow && previous.left === next.left && previous.right === next.right ? previous : next);
+    setEdges((previous) =>
+      previous.overflow === next.overflow &&
+      previous.left === next.left &&
+      previous.right === next.right
+        ? previous
+        : next,
+    );
   }, []);
 
-  const reveal = useCallback((tab: HTMLElement | null) => {
-    const viewport = viewportRef.current;
-    if (!viewport || !tab) return;
-    const frame = viewport.getBoundingClientRect();
-    const item = tab.getBoundingClientRect();
-    const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-    const rtl = getComputedStyle(viewport).direction === "rtl";
-    const fromLeft = Math.max(0, Math.min(max, rtl ? max + viewport.scrollLeft : viewport.scrollLeft));
-    // Keep the selected/focused label clear of the arrows over the faded edges.
-    const left = frame.left + (fromLeft > 1 ? 36 : 0);
-    const right = frame.right - (fromLeft < max - 1 ? 36 : 0);
-    const delta = item.left < left ? item.left - left : item.right > right ? item.right - right : 0;
-    // Scroll only this viewport; scrollIntoView can also move the whole page.
-    if (delta) viewport.scrollBy({ left: delta, behavior: reduce ? "instant" : "smooth" });
-  }, [reduce]);
+  const reveal = useCallback(
+    (tab: HTMLElement | null) => {
+      const viewport = viewportRef.current;
+      if (!viewport || !tab) return;
+      const frame = viewport.getBoundingClientRect();
+      const item = tab.getBoundingClientRect();
+      const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+      const rtl = getComputedStyle(viewport).direction === "rtl";
+      const fromLeft = Math.max(
+        0,
+        Math.min(max, rtl ? max + viewport.scrollLeft : viewport.scrollLeft),
+      );
+      // Keep the selected/focused label clear of the arrows over the faded edges.
+      const left = frame.left + (fromLeft > 1 ? 36 : 0);
+      const right = frame.right - (fromLeft < max - 1 ? 36 : 0);
+      const delta =
+        item.left < left ? item.left - left : item.right > right ? item.right - right : 0;
+      // Scroll only this viewport; scrollIntoView can also move the whole page.
+      if (delta) viewport.scrollBy({ left: delta, behavior: reduce ? "instant" : "smooth" });
+    },
+    [reduce],
+  );
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -293,7 +341,9 @@ export function TabsList({
     void value;
     void edges.overflow;
     measure();
-    reveal(listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null);
+    reveal(
+      listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null,
+    );
   }, [children, value, edges.overflow, measure, reveal]);
 
   useLayoutEffect(() => {
@@ -312,7 +362,9 @@ export function TabsList({
       // Measure the settled layout: open the selected icon and fold the rest
       // for one synchronous read, then hand the styles back to Motion before
       // anything paints. Exact in any layout, from flex rows to grids.
-      const icons = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"] > [data-tabs-icon]'));
+      const icons = Array.from(
+        list.querySelectorAll<HTMLElement>('[role="tab"] > [data-tabs-icon]'),
+      );
       const saved = icons.map((icon) => [icon.style.width, icon.style.marginRight]);
       for (const icon of icons) {
         const open = icon.parentElement?.parentElement === target;
@@ -340,7 +392,8 @@ export function TabsList({
     };
     place();
     const observer = new ResizeObserver(place);
-    for (const tab of list.querySelectorAll('[role="tab"]')) if (tab.parentElement) observer.observe(tab.parentElement);
+    for (const tab of list.querySelectorAll('[role="tab"]'))
+      if (tab.parentElement) observer.observe(tab.parentElement);
     return () => observer.disconnect();
   }, [tracked, value, children, reduce, track, setPlaced]);
 
@@ -369,13 +422,20 @@ export function TabsList({
         const bounds = label.getBoundingClientRect();
         const left = Math.max(0, Math.min(bounds.width, pill.left - bounds.left));
         const right = Math.max(0, Math.min(bounds.width, bounds.right - pill.right));
-        return left + right >= bounds.width ? "inset(0 100% 0 0)" : `inset(0 ${right}px 0 ${left}px)`;
+        return left + right >= bounds.width
+          ? "inset(0 100% 0 0)"
+          : `inset(0 ${right}px 0 ${left}px)`;
       });
       labels.forEach((label, index) => {
         if (label.style.clipPath !== clips[index]) label.style.clipPath = clips[index];
       });
       frames += 1;
-      stillFrames = previous && Math.abs(pill.left - previous.left) < 0.01 && Math.abs(pill.right - previous.right) < 0.01 ? stillFrames + 1 : 0;
+      stillFrames =
+        previous &&
+        Math.abs(pill.left - previous.left) < 0.01 &&
+        Math.abs(pill.right - previous.right) < 0.01
+          ? stillFrames + 1
+          : 0;
       previous = { left: pill.left, right: pill.right };
       if (reduce || (frames > 2 && stillFrames >= 2)) cancelFrame(syncClips);
     };
@@ -433,15 +493,39 @@ export function TabsList({
 
   const scroll = (direction: number) => {
     const viewport = viewportRef.current;
-    if (viewport) viewport.scrollBy({ left: direction * viewport.clientWidth * 0.8, behavior: reduce ? "instant" : "smooth" });
+    if (viewport)
+      viewport.scrollBy({
+        left: direction * viewport.clientWidth * 0.8,
+        behavior: reduce ? "instant" : "smooth",
+      });
   };
-  const controlClass = "absolute inset-y-0 z-20 inline-flex w-9 items-center justify-center text-foreground transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-0";
-  const surfaceClass = variant === "pill" ? "rounded-full bg-card" : variant === "segment" ? "rounded-full bg-card" : "";
+  const controlClass =
+    "absolute inset-y-0 z-20 inline-flex w-9 items-center justify-center text-foreground transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-0";
+  const surfaceClass =
+    variant === "pill"
+      ? "rounded-full bg-card"
+      : variant === "segment"
+        ? "rounded-full bg-card"
+        : "";
 
   return (
-    <div ref={rootRef} className={cn("relative isolate flex w-full max-w-full min-w-0 items-center", edges.overflow && surfaceClass, wrapperClassName)}>
+    <div
+      ref={rootRef}
+      className={cn(
+        "relative isolate flex w-full max-w-full min-w-0 items-center",
+        edges.overflow && surfaceClass,
+        wrapperClassName,
+      )}
+    >
       {edges.overflow && (
-        <button type="button" aria-label={t("scrollLeft")} aria-controls={viewportId} disabled={!edges.left} onClick={() => scroll(-1)} className={cn(controlClass, "left-0 rounded-l-full")}>
+        <button
+          type="button"
+          aria-label={t("scrollLeft")}
+          aria-controls={viewportId}
+          disabled={!edges.left}
+          onClick={() => scroll(-1)}
+          className={cn(controlClass, "left-0 rounded-l-full")}
+        >
           <ChevronLeft size={20} aria-hidden="true" />
         </button>
       )}
@@ -449,26 +533,53 @@ export function TabsList({
         ref={viewportRef}
         id={viewportId}
         layoutScroll
-        className={cn("w-full min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", edges.overflow && "[border-radius:inherit]")}
-        style={edges.overflow ? {
-          maskImage: `linear-gradient(to right, ${edges.left ? "transparent, black 40px" : "black, black 0px"}, ${edges.right ? "black calc(100% - 40px), transparent" : "black 100%"})`,
-        } : undefined}
+        className={cn(
+          "w-full min-w-0 [scrollbar-width:none] overflow-x-auto [&::-webkit-scrollbar]:hidden",
+          edges.overflow && "[border-radius:inherit]",
+        )}
+        style={
+          edges.overflow
+            ? {
+                maskImage: `linear-gradient(to right, ${edges.left ? "transparent, black 40px" : "black, black 0px"}, ${edges.right ? "black calc(100% - 40px), transparent" : "black 100%"})`,
+              }
+            : undefined
+        }
         onFocusCapture={(event) => {
-          if (event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab") reveal(event.target);
+          if (event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab")
+            reveal(event.target);
         }}
       >
-        <div {...props} ref={listRef} role="tablist" onKeyDown={onListKeyDown} className={cn(listClasses[variant], "w-max", tracked && "relative", className)}>
+        <div
+          {...props}
+          ref={listRef}
+          role="tablist"
+          onKeyDown={onListKeyDown}
+          className={cn(listClasses[variant], "w-max", tracked && "relative", className)}
+        >
           {children}
         </div>
       </motion.div>
       {edges.overflow && edges.left && (
-        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 rounded-l-[inherit] backdrop-blur-[2px] [mask-image:linear-gradient(to_right,black,transparent)]" />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-10 rounded-l-[inherit] [mask-image:linear-gradient(to_right,black,transparent)] backdrop-blur-[2px]"
+        />
       )}
       {edges.overflow && edges.right && (
-        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 rounded-r-[inherit] backdrop-blur-[2px] [mask-image:linear-gradient(to_left,black,transparent)]" />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 rounded-r-[inherit] [mask-image:linear-gradient(to_left,black,transparent)] backdrop-blur-[2px]"
+        />
       )}
       {edges.overflow && (
-        <button type="button" aria-label={t("scrollRight")} aria-controls={viewportId} disabled={!edges.right} onClick={() => scroll(1)} className={cn(controlClass, "right-0 rounded-r-full")}>
+        <button
+          type="button"
+          aria-label={t("scrollRight")}
+          aria-controls={viewportId}
+          disabled={!edges.right}
+          onClick={() => scroll(1)}
+          className={cn(controlClass, "right-0 rounded-r-full")}
+        >
           <ChevronRight size={20} aria-hidden="true" />
         </button>
       )}
@@ -561,7 +672,7 @@ export function TabsTrigger({
     children
   );
   // React owns the initial mask only; TabsList synchronizes subsequent masks.
-  const [initialClip] = useState(() => active ? "inset(0)" : "inset(0 100% 0 0)");
+  const [initialClip] = useState(() => (active ? "inset(0)" : "inset(0 100% 0 0)"));
 
   if (variant === "underline") {
     return (
@@ -577,23 +688,20 @@ export function TabsTrigger({
           if (!event.defaultPrevented) setValue(value);
         }}
         className={cn(
-          "relative isolate px-3 pb-2.5 pt-1 -mb-px text-sm font-medium transition-colors min-h-[44px] inline-flex items-center whitespace-nowrap shrink-0",
+          "relative isolate -mb-px inline-flex min-h-[44px] shrink-0 items-center px-3 pt-1 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors",
           // Drawn inside the tab, so the scrolling tab list cannot clip it.
-          "rounded-lg outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground",
+          "rounded-lg outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground focus-visible:outline-solid",
           active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
           className,
         )}
       >
         {content}
         {active ? (
-        <motion.span
-          layoutId={layoutId}
-          layout
-          className={cn(
-            "absolute bottom-0 left-0 right-0 h-px bg-primary",
-            indicatorClassName,
-          )}
-        />
+          <motion.span
+            layoutId={layoutId}
+            layout
+            className={cn("absolute right-0 bottom-0 left-0 h-px bg-primary", indicatorClassName)}
+          />
         ) : null}
       </button>
     );
@@ -639,13 +747,13 @@ export function TabsTrigger({
           if (!event.defaultPrevented) setValue(value);
         }}
         className={cn(
-          "relative z-10 inline-flex items-center justify-center whitespace-nowrap bg-transparent px-3.5 py-1.5 text-sm font-medium outline-none",
+          "relative z-10 inline-flex items-center justify-center bg-transparent px-3.5 py-1.5 text-sm font-medium whitespace-nowrap outline-none",
           // The selection pill shows which tab is chosen, not which has focus,
           // so keyboard focus gets its own mark, drawn inside the tab so the
           // scrolling tab list cannot clip it. A mid gray reads on the page
           // and on the selected pill's fill in both themes.
-          "focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground",
-          "text-muted-foreground hover:text-foreground rounded-full",
+          "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground focus-visible:outline-solid",
+          "rounded-full text-muted-foreground hover:text-foreground",
           className,
         )}
       >
@@ -654,7 +762,7 @@ export function TabsTrigger({
           data-tabs-label=""
           aria-hidden="true"
           inert
-          className="pointer-events-none absolute inset-0 inline-flex items-center justify-center text-primary-foreground [gap:inherit] [padding:inherit]"
+          className="pointer-events-none absolute inset-0 inline-flex items-center justify-center [gap:inherit] [padding:inherit] text-primary-foreground"
           style={{ clipPath: initialClip }}
         >
           {content}
@@ -705,7 +813,10 @@ export function TabsContent({
       initial={{ opacity: 0, y: reduce ? 0 : 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: EASE_OUT }}
-      className={cn("mt-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md", className)}
+      className={cn(
+        "mt-4 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        className,
+      )}
     >
       {children}
     </motion.div>

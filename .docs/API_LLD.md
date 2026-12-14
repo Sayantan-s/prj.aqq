@@ -229,6 +229,7 @@ interface ClientSummary {
     incompleteAccountCount: number;
     matchChoiceCount: number; // needs_choice
     qboFaultCount: number; // partial_qbo_match_pending
+    clearedCount: number; // qboBankRowCleared
     needsInputCount: number; // waiting_on_client, or missing_document that isn't a split
     waitingCount: number; // the waiting_on_client part of needsInputCount
     unreadReplyCount: number; // client_replied

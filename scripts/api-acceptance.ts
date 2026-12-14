@@ -477,26 +477,19 @@ async function resumesAt(address: string, lastPlace?: string) {
 }
 
 test("a place survives the trip through the URL, and junk falls back to defaults", () => {
-  const place: Place = {
-    client: "kestrel",
-    view: "table",
-    account: "visa",
-    tab: "review",
-    q: "café & co = 50%",
-    row: "ks-venmo-410",
-    chat: "inbox",
-    log: true,
-  };
+  const place: Place = { client: "kestrel", view: "table", account: "visa" };
   assert.deepEqual(parsePlace(new URLSearchParams(placeToSearch(place))), place);
   assert.equal(placeToSearch(DEFAULT_PLACE), "?client=acme");
-  const junk = new URLSearchParams("client=../x&view=grid&account=a/b&tab=no&row=<b>&log=yes");
+  const junk = new URLSearchParams("client=../x&view=grid&account=a/b");
   assert.deepEqual(parsePlace(junk), DEFAULT_PLACE);
 });
 
 test("the bare address resumes the last place, and only ever inside the app", async () => {
-  const last = "?client=kestrel&view=table&row=ks-venmo-410";
+  const last = "?client=kestrel&view=table&account=visa";
   assert.equal(await resumesAt("/"), "?client=acme");
   assert.equal(await resumesAt("/", last), last);
+  // Only the client, view and account come back.
+  assert.equal(await resumesAt("/", `${last}&row=ks-venmo-410&q=venmo&chat=inbox&log=1`), last);
   for (const bad of ["https://evil.example/?client=x/y", "//evil.example", "%E0%A4%A", ""]) {
     assert.equal(await resumesAt("/", bad), "?client=acme");
   }
@@ -505,9 +498,8 @@ test("the bare address resumes the last place, and only ever inside the app", as
 });
 
 test("the server sends the right view first, so returning doesn't flash the board", async () => {
-  const table = await (await visit("/?client=acme&view=table&q=figma")).text();
+  const table = await (await visit("/?client=acme&view=table")).text();
   assert.match(table, /Search merchant, bank text/);
-  assert.match(table, /value="figma"/);
   assert.doesNotMatch(table, /P0 · Sync/);
   assert.match(await (await visit("/?client=acme")).text(), /P0 · Sync/);
 });

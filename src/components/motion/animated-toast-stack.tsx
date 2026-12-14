@@ -139,7 +139,13 @@ const swiped = (info: PanInfo) =>
   Math.abs(info.offset.x) > SWIPE_DISTANCE || Math.abs(info.velocity.x) > SWIPE_SPEED;
 
 /** Which status wins when one update brings several: an error is never drowned out. */
-const SOUND_RANK: Record<ToastStatus, number> = { loading: 0, neutral: 1, info: 1, success: 2, error: 3 };
+const SOUND_RANK: Record<ToastStatus, number> = {
+  loading: 0,
+  neutral: 1,
+  info: 1,
+  success: 2,
+  error: 3,
+};
 
 export function AnimatedToastStack({
   toasts,
@@ -229,7 +235,11 @@ export function AnimatedToastStack({
             classNames={classNames}
             icons={icons}
             renderToast={renderToast}
-            labels={{ dismiss: t("dismiss"), region: t("region"), more: (count) => t("more", { count }) }}
+            labels={{
+              dismiss: t("dismiss"),
+              region: t("region"),
+              more: (count) => t("more", { count }),
+            }}
             onPause={onPause}
             onResume={onResume}
           />
@@ -313,7 +323,11 @@ function Island({
   const ordered = fromBottom ? toasts : [...toasts].reverse();
   const rowTransition = reduce ? FADE : CONTENT_IN;
   const shellTransition = reduce
-    ? { width: { duration: 0 }, height: { duration: 0 }, default: { duration: 0.15, ease: EASE_OUT } }
+    ? {
+        width: { duration: 0 },
+        height: { duration: 0 },
+        default: { duration: 0.15, ease: EASE_OUT },
+      }
     : {
         default: ISLAND_SPRING,
         opacity: { duration: 0.18, ease: EASE_OUT },
@@ -330,7 +344,11 @@ function Island({
       aria-label={labels.region}
       // Reachable from the keyboard even as a pill with nothing to press.
       tabIndex={0}
-      initial={reduce ? { opacity: 0 } : { opacity: 0, width: DOT, height: DOT, y: 16 * edge, filter: "blur(6px)" }}
+      initial={
+        reduce
+          ? { opacity: 0 }
+          : { opacity: 0, width: DOT, height: DOT, y: 16 * edge, filter: "blur(6px)" }
+      }
       animate={{
         opacity: 1,
         x: 0,
@@ -344,7 +362,14 @@ function Island({
           ? { opacity: 0, transition: FADE }
           : flung
             ? { opacity: 0, x: flung * 160, filter: "blur(4px)", transition: FOLD }
-            : { opacity: 0, width: DOT, height: DOT, y: 10 * edge, filter: "blur(6px)", transition: FOLD }
+            : {
+                opacity: 0,
+                width: DOT,
+                height: DOT,
+                y: 10 * edge,
+                filter: "blur(6px)",
+                transition: FOLD,
+              }
       }
       transition={shellTransition}
       drag={!open && canSwipe ? "x" : false}
@@ -401,7 +426,13 @@ function Island({
             // The card and the open list are one stack: the newest toast's row
             // stays mounted while the others fade in around it, so opening
             // never redraws the text that is already on screen.
-            <Slot key="stack" fromBottom={fromBottom} origin={origin} reduce={reduce} className={CARD}>
+            <Slot
+              key="stack"
+              fromBottom={fromBottom}
+              origin={origin}
+              reduce={reduce}
+              className={CARD}
+            >
               <ol className="relative divide-y divide-border">
                 <AnimatePresence initial={false} mode="popLayout" anchorY={anchorY}>
                   {(open ? ordered : [newest]).map((toast) => (
@@ -464,10 +495,18 @@ function Slot({
   return (
     <motion.div
       ref={ref}
-      initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: fromBottom ? 4 : -4, filter: "blur(4px)" }}
+      initial={
+        reduce
+          ? { opacity: 0 }
+          : { opacity: 0, scale: 0.97, y: fromBottom ? 4 : -4, filter: "blur(4px)" }
+      }
       animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0, filter: "blur(0px)" }}
       // Out fast and blur-free, before the resizing shell can clip it.
-      exit={reduce ? { opacity: 0, transition: FADE } : { opacity: 0, scale: 0.97, transition: CONTENT_OUT }}
+      exit={
+        reduce
+          ? { opacity: 0, transition: FADE }
+          : { opacity: 0, scale: 0.97, transition: CONTENT_OUT }
+      }
       transition={reduce ? FADE : CONTENT_IN}
       style={{ transformOrigin: origin }}
       className={className}

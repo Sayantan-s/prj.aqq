@@ -55,7 +55,11 @@ const ARROW_REACH = 6;
  */
 function curveDepth(position: number, length: number, radius: number) {
   const offset =
-    position < radius ? radius - position : position > length - radius ? position - (length - radius) : 0;
+    position < radius
+      ? radius - position
+      : position > length - radius
+        ? position - (length - radius)
+        : 0;
   if (offset <= 0) return 0;
   return radius - Math.sqrt(Math.max(radius * radius - offset * offset, 0));
 }
@@ -266,7 +270,11 @@ export function useTooltipPosition({
             width,
             height,
             // `rounded-full` resolves to a huge radius; the box clamps it to half its short side.
-            radius: Math.min(Number.parseFloat(style.borderTopLeftRadius) || 0, width / 2, height / 2),
+            radius: Math.min(
+              Number.parseFloat(style.borderTopLeftRadius) || 0,
+              width / 2,
+              height / 2,
+            ),
             border: surface.clientLeft,
           });
           Object.assign(arrowElement.style, {

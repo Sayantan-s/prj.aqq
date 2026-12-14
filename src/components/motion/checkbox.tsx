@@ -65,8 +65,7 @@ export function Checkbox({
   const descriptionId = description ? `${id}-description` : undefined;
   // The wrapping <label> would fold the description into the name, so name from the label text alone.
   const labelId = description && label && !ariaLabel ? `${id}-label` : undefined;
-  const describedBy =
-    [ariaDescribedBy, descriptionId].filter(Boolean).join(" ") || undefined;
+  const describedBy = [ariaDescribedBy, descriptionId].filter(Boolean).join(" ") || undefined;
 
   return (
     <label
@@ -90,11 +89,9 @@ export function Checkbox({
         onClick={() => !disabled && onCheckedChange(!checked)}
         whileTap={reduce || disabled ? undefined : { scale: 0.92 }}
         transition={SPRING_PRESS}
-        data-state={
-          checked ? "checked" : indeterminate ? "indeterminate" : "unchecked"
-        }
+        data-state={checked ? "checked" : indeterminate ? "indeterminate" : "unchecked"}
         className={cn(
-          "relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 outline-none transition-colors duration-200",
+          "relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors duration-200 outline-none",
           "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "disabled:cursor-not-allowed disabled:opacity-60",
           showMark
@@ -118,14 +115,8 @@ export function Checkbox({
               strokeLinejoin="round"
               initial={reduce ? { opacity: 1 } : { opacity: 0, scale: 0.5 }}
               animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-              exit={
-                reduce
-                  ? { opacity: 0 }
-                  : { opacity: 0, scale: 0.5, filter: "blur(4px)" }
-              }
-              transition={
-                reduce ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT }
-              }
+              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5, filter: "blur(4px)" }}
+              transition={reduce ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT }}
               aria-hidden
             >
               <title>{t(indeterminate ? "indeterminate" : "checked")}</title>

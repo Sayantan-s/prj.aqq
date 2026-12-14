@@ -167,12 +167,12 @@ export function InspectorSkeleton() {
       </div>
 
       <div className="flex-1 space-y-4 overflow-hidden px-6 py-5">
-        <div className="rounded-xl border border-border bg-card/60 p-3.5">
-          <div className="flex justify-between text-[11px]">
+        <div className="rounded-xl border border-primary/25 bg-gradient-to-br from-primary/[0.16] via-info/[0.07] to-background p-4 shadow-[0_6px_20px_-10px] shadow-primary/35">
+          <div className="flex h-6 items-center justify-between text-[11px]">
             <SkeletonText className="w-40" />
             <SkeletonText className="w-24" />
           </div>
-          <div className="mt-1.5 text-xs leading-relaxed">
+          <div className="mt-2.5 text-sm leading-relaxed">
             <SkeletonText />
             <SkeletonText className="w-1/2" />
           </div>
@@ -247,14 +247,23 @@ function FieldSkeleton() {
   );
 }
 
-export function BalanceRowsSkeleton({ count = 7 }: { count?: number }) {
+export function AccountRowsSkeleton({ count = 7 }: { count?: number }) {
   return times(count).map((row) => (
-    <div
-      key={row}
-      className="flex items-center justify-between rounded-md bg-background px-2 py-1 text-[11px]"
-    >
-      <SkeletonText className="w-16" />
-      <SkeletonText className="w-10" />
+    <div key={row} className="flex items-center justify-between px-3.5 py-2 text-xs">
+      <SkeletonText className="w-36" />
+      <SkeletonText className="w-14" />
+    </div>
+  ));
+}
+
+export function EntryRowsSkeleton({ count }: { count: number }) {
+  return times(count).map((row) => (
+    <div key={row} className="flex items-center justify-between px-3.5 py-2 text-xs">
+      <div>
+        <SkeletonText className="w-28" />
+        <SkeletonText className="w-48 text-[11px]" />
+      </div>
+      <SkeletonText className="w-20" />
     </div>
   ));
 }
@@ -262,7 +271,7 @@ export function BalanceRowsSkeleton({ count = 7 }: { count?: number }) {
 export function LogEntriesSkeleton() {
   return times(4).map((entry) => (
     <div key={entry} className="flex items-start gap-2.5 px-3.5 py-2.5 text-xs">
-      <SkeletonBlock className="mt-0.5 size-3.5 rounded-full" />
+      <SkeletonBlock className="mt-px size-3.5 rounded-full" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <SkeletonText className="w-48" />

@@ -29,13 +29,7 @@ import { useMessages } from "@/lib/i18n";
 import { mergeRefs } from "@/lib/merge-refs";
 import { cn } from "@/lib/utils";
 
-export type MessageBubbleVariant =
-  | "solid"
-  | "soft"
-  | "tint"
-  | "outline"
-  | "ghost"
-  | "danger";
+export type MessageBubbleVariant = "solid" | "soft" | "tint" | "outline" | "ghost" | "danger";
 export type MessageBubbleAlign = "start" | "end";
 
 /** English defaults. Override per instance with `labels`, or app-wide with `LocaleProvider`. */
@@ -58,8 +52,7 @@ const MessageBubbleContext = createContext<MessageBubbleContextValue>({
   variant: "soft",
 });
 
-export interface MessageBubbleProps
-  extends Omit<HTMLMotionProps<"div">, "children"> {
+export interface MessageBubbleProps extends Omit<HTMLMotionProps<"div">, "children"> {
   /** Fill and border style of the bubble. Default: "soft" */
   variant?: MessageBubbleVariant;
   /** Defaults to the surrounding Message alignment when omitted. */
@@ -71,8 +64,7 @@ export interface MessageBubbleProps
   children?: ReactNode;
 }
 
-export interface MessageBubbleContentProps
-  extends ComponentPropsWithRef<"div"> {
+export interface MessageBubbleContentProps extends ComponentPropsWithRef<"div"> {
   /** Replaces the content element while preserving bubble styling. */
   render?: ReactElement;
 }
@@ -82,8 +74,7 @@ export interface MessageBubbleGroupProps extends ComponentPropsWithRef<"div"> {
   spacing?: "compact" | "default";
 }
 
-export interface MessageBubbleCollapsibleProps
-  extends ComponentPropsWithRef<"div"> {
+export interface MessageBubbleCollapsibleProps extends ComponentPropsWithRef<"div"> {
   /** Whether the full text shows, for controlled use. */
   open?: boolean;
   /** Whether the full text shows at first when uncontrolled. Default: false */
@@ -143,9 +134,7 @@ export function MessageBubble({
   const resolvedAlign = align ?? messageSide ?? "start";
 
   return (
-    <MessageBubbleContext.Provider
-      value={{ align: resolvedAlign, animateIn, variant, labels }}
-    >
+    <MessageBubbleContext.Provider value={{ align: resolvedAlign, animateIn, variant, labels }}>
       <motion.div
         data-slot="message-bubble"
         data-align={resolvedAlign}
@@ -153,10 +142,7 @@ export function MessageBubble({
         layout={layout}
         initial={initial ?? false}
         animate={animate}
-        exit={
-          exit ??
-          (reduce ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.99 })
-        }
+        exit={exit ?? (reduce ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.99 })}
         transition={transition ?? (reduce ? { duration: 0.12 } : SPRING_LAYOUT)}
         className={cn(
           "group/bubble flex w-full flex-col",
@@ -177,7 +163,7 @@ function bubbleContentClass(
   interactive: boolean,
 ) {
   return cn(
-    "relative z-0 min-w-9 max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-6 text-foreground",
+    "relative z-0 max-w-[82%] min-w-9 rounded-2xl px-3.5 py-2.5 text-sm leading-6 text-foreground",
     // The corner by the speaker is tighter, so a bubble points at who said it.
     align === "end" ? "rounded-ee-md" : "rounded-es-md",
     "[&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.9em] [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p+p]:mt-2 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:bg-background/60 [&_pre]:p-3 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
@@ -186,14 +172,11 @@ function bubbleContentClass(
     variant === "ghost" && "w-full max-w-none rounded-none px-0 py-0",
     variant === "danger" && "text-destructive",
     interactive &&
-      "cursor-pointer text-left outline-none transition-[background-color,color,transform] duration-150 hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99]",
+      "cursor-pointer text-left transition-[background-color,color,transform] duration-150 outline-none hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99]",
   );
 }
 
-function bubbleSurfaceClass(
-  variant: MessageBubbleVariant,
-  align: MessageBubbleAlign,
-) {
+function bubbleSurfaceClass(variant: MessageBubbleVariant, align: MessageBubbleAlign) {
   return cn(
     "pointer-events-none absolute inset-0 -z-10 rounded-[inherit]",
     align === "end" ? "origin-bottom-right" : "origin-bottom-left",
@@ -213,14 +196,9 @@ export function MessageBubbleContent({
   ...props
 }: MessageBubbleContentProps) {
   const reduce = useReducedMotion() ?? false;
-  const { align = "start", animateIn, variant } =
-    useContext(MessageBubbleContext);
-  const interactive =
-    render?.type === "button" || render?.type === "a";
-  const classes = cn(
-    bubbleContentClass(variant, align, interactive),
-    className,
-  );
+  const { align = "start", animateIn, variant } = useContext(MessageBubbleContext);
+  const interactive = render?.type === "button" || render?.type === "a";
+  const classes = cn(bubbleContentClass(variant, align, interactive), className);
   const composedChildren = (
     <>
       {/* The surface pops in once, then always matches its text: a surface
@@ -252,9 +230,7 @@ export function MessageBubbleContent({
       <motion.div
         initial={animateIn ? { opacity: 0 } : false}
         animate={{ opacity: 1 }}
-        transition={
-          reduce ? { duration: 0.12, ease: EASE_OUT } : BUBBLE_CONTENT_REVEAL
-        }
+        transition={reduce ? { duration: 0.12, ease: EASE_OUT } : BUBBLE_CONTENT_REVEAL}
         className="relative"
       >
         {children}
@@ -277,12 +253,7 @@ export function MessageBubbleContent({
   }
 
   return (
-    <div
-      ref={ref}
-      data-slot="message-bubble-content"
-      className={classes}
-      {...props}
-    >
+    <div ref={ref} data-slot="message-bubble-content" className={classes} {...props}>
       {composedChildren}
     </div>
   );
@@ -394,10 +365,7 @@ export function MessageBubbleCollapsible({
         ref={contentRef}
         id={contentId}
         style={{ maskImage: mask, WebkitMaskImage: mask }}
-        className={cn(
-          !currentOpen && LINE_CLAMP_CLASS[collapsedLines],
-          contentClassName,
-        )}
+        className={cn(!currentOpen && LINE_CLAMP_CLASS[collapsedLines], contentClassName)}
       >
         {children}
       </motion.div>
@@ -407,13 +375,11 @@ export function MessageBubbleCollapsible({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         className={cn(
-          "mt-2 inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          "mt-2 inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
           triggerClassName,
         )}
       >
-        <span>{currentOpen
-            ? (lessLabel ?? t("showLess"))
-            : (moreLabel ?? t("showMore"))}</span>
+        <span>{currentOpen ? (lessLabel ?? t("showLess")) : (moreLabel ?? t("showMore"))}</span>
         <motion.span
           aria-hidden="true"
           animate={{ rotate: currentOpen ? 180 : 0 }}
