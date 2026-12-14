@@ -4,15 +4,7 @@
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { Search, type LucideIcon } from "lucide-react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { EASE_OUT } from "@/lib/ease";
 import { useFocusTrap } from "@/lib/hooks/use-focus-trap";
@@ -178,10 +170,7 @@ export function CommandPalette({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === shortcut.toLowerCase()
-      ) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === shortcut.toLowerCase()) {
         e.preventDefault();
         setOpen(!open);
       }
@@ -228,7 +217,9 @@ export function CommandPalette({
   // Recents move rows into their own group, so they add one label.
   const listHeight = useMemo(() => {
     const groups = new Set(items.map((it) => it.group ?? "")).size + (recentItems.length ? 1 : 0);
-    return LIST_PAD + groups * GROUP_LABEL + Math.max(0, groups - 1) * GROUP_GAP + items.length * ROW;
+    return (
+      LIST_PAD + groups * GROUP_LABEL + Math.max(0, groups - 1) * GROUP_GAP + items.length * ROW
+    );
   }, [items, recentItems.length]);
 
   const fallbackGroup = t("results");
@@ -271,7 +262,8 @@ export function CommandPalette({
         group,
         size: GROUP_LABEL + (groupIndex > 0 ? GROUP_GAP : 0),
       });
-      for (const item of list) out.push({ kind: "row", key: item.id, item, index: index++, size: ROW });
+      for (const item of list)
+        out.push({ kind: "row", key: item.id, item, index: index++, size: ROW });
     });
     return out;
   }, [grouped]);
@@ -412,7 +404,7 @@ export function CommandPalette({
             // `inert` alone rather than the gate's pointer-events value.
             <div
               inert={!isPresent}
-              className="pointer-events-none fixed inset-x-4 bottom-4 top-[18vh] z-[100] flex items-start justify-center"
+              className="pointer-events-none fixed inset-x-4 top-[18vh] bottom-4 z-[100] flex items-start justify-center"
             >
               <motion.div
                 ref={panelRef}
@@ -447,7 +439,7 @@ export function CommandPalette({
                     }
                     aria-autocomplete="list"
                     className={cn(
-                      "h-12 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none",
+                      "h-12 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground",
                       // The palette focuses this field the moment it opens, and iOS
                       // zooms the page in on a focused field under 16px: the fixed
                       // overlay is magnified off-center - clipped leading edge, half
@@ -465,7 +457,7 @@ export function CommandPalette({
                   style={{ height: `min(${visibleHeight}px, 55vh)` }}
                   // Vertical padding lives in the virtualizer (paddingStart and
                   // paddingEnd), so its offsets match the scroll position.
-                  className="overflow-y-auto overscroll-contain px-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="[scrollbar-width:none] overflow-y-auto overscroll-contain px-2 [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {loading ? (
                     loading
@@ -484,30 +476,33 @@ export function CommandPalette({
                     // rows while you arrow through them, but never flies across
                     // a list that just re-filtered under it.
                     <LayoutGroup id={`${uid}-${query}`}>
-                    <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-                    {virtualizer.getVirtualItems().map((virtual) => {
-                      const entry = entries[virtual.index];
-                      if (!entry) return null;
-                      const place = {
-                        height: virtual.size,
-                        transform: `translateY(${virtual.start}px)`,
-                      };
-                      if (entry.kind === "label") {
-                        return (
-                          <div
-                            key={virtual.key}
-                            aria-hidden
-                            style={place}
-                            className="absolute top-0 left-0 flex w-full items-end px-3 pb-1 text-xs font-medium text-muted-foreground"
-                          >
-                            {entry.group}
-                          </div>
-                        );
-                      }
-                      const { item: it, index: idx } = entry;
-                      const isActive = idx === active;
-                      const Icon = it.icon;
-                      return (
+                      <div
+                        className="relative w-full"
+                        style={{ height: virtualizer.getTotalSize() }}
+                      >
+                        {virtualizer.getVirtualItems().map((virtual) => {
+                          const entry = entries[virtual.index];
+                          if (!entry) return null;
+                          const place = {
+                            height: virtual.size,
+                            transform: `translateY(${virtual.start}px)`,
+                          };
+                          if (entry.kind === "label") {
+                            return (
+                              <div
+                                key={virtual.key}
+                                aria-hidden
+                                style={place}
+                                className="absolute top-0 left-0 flex w-full items-end px-3 pb-1 text-xs font-medium text-muted-foreground"
+                              >
+                                {entry.group}
+                              </div>
+                            );
+                          }
+                          const { item: it, index: idx } = entry;
+                          const isActive = idx === active;
+                          const Icon = it.icon;
+                          return (
                             <button
                               key={virtual.key}
                               type="button"
@@ -524,9 +519,7 @@ export function CommandPalette({
                               onClick={() => select(it)}
                               className={cn(
                                 "absolute top-0 left-0 isolate flex w-full items-center gap-3 rounded-lg px-3 text-left text-sm transition-colors duration-150",
-                                isActive
-                                  ? "text-foreground"
-                                  : "text-muted-foreground",
+                                isActive ? "text-foreground" : "text-muted-foreground",
                               )}
                             >
                               {isActive ? (
@@ -538,17 +531,16 @@ export function CommandPalette({
                                 />
                               ) : null}
                               {Icon ? (
-                                <Icon aria-hidden="true" className="relative z-10 size-4 shrink-0" />
+                                <Icon
+                                  aria-hidden="true"
+                                  className="relative z-10 size-4 shrink-0"
+                                />
                               ) : hasIcons ? (
                                 <span className="relative z-10 size-4 shrink-0" />
                               ) : null}
-                              <span className="relative z-10 flex-1 truncate">
-                                {it.label}
-                              </span>
+                              <span className="relative z-10 flex-1 truncate">{it.label}</span>
                               {it.badge ? (
-                                <span className="relative z-10 shrink-0">
-                                  {it.badge}
-                                </span>
+                                <span className="relative z-10 shrink-0">{it.badge}</span>
                               ) : null}
                               {it.hint ? (
                                 <kbd className={cn(KEY, "relative z-10 shrink-0 bg-background")}>
@@ -556,9 +548,9 @@ export function CommandPalette({
                                 </kbd>
                               ) : null}
                             </button>
-                      );
-                    })}
-                    </div>
+                          );
+                        })}
+                      </div>
                     </LayoutGroup>
                   )}
                 </div>
@@ -586,7 +578,7 @@ export function CommandPalette({
                         <button
                           type="button"
                           onClick={clearRecent}
-                          className="-mx-2 rounded-full px-2 py-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                          className="-mx-2 rounded-full px-2 py-1 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {t("clearRecent")}
                         </button>

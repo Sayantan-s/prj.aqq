@@ -217,6 +217,7 @@ export async function listClients(): Promise<ClientSummary[]> {
         incompleteAccountCount: accounts.filter((a) => a.syncStatus === "incomplete_pull").length,
         matchChoiceCount: count("needs_choice"),
         qboFaultCount: count("partial_qbo_match_pending"),
+        clearedCount: rows.filter((t) => t.qboBankRowCleared).length,
         needsInputCount: rows.filter(
           (t) =>
             t.readiness === "waiting_on_client" ||

@@ -25,9 +25,7 @@ export function graceArea(exit: Point, target: Box): Point[] {
 }
 
 export function inBox(point: Point, box: Box) {
-  return (
-    point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
-  );
+  return point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom;
 }
 
 export function inPolygon(point: Point, polygon: Point[]) {

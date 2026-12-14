@@ -4,11 +4,13 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   ChevronUp,
   Clock,
   FilePenLine,
   FileWarning,
   GitMerge,
+  Layers,
   Link2,
   MessageSquare,
   RefreshCw,
@@ -21,22 +23,30 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
-import { HoldActionButton } from "@/components/motion/hold-action-button";
 import { NumberTicker } from "@/components/motion/number-ticker";
 import {
   MorphPopover,
   MorphPopoverContent,
   MorphPopoverTrigger,
 } from "@/components/motion/popover-morph";
-import { RefreshButton } from "@/components/motion/refresh-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/motion/tooltip";
 import type { Account } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import {
+  ConfirmAction,
+  confirmApprove,
+  confirmApproveBatch,
+  type Confirmation,
+  confirmFinishMatch,
+  confirmPull,
+  confirmRecheck,
+} from "./ConfirmAction";
+import { buildRoutineClusters } from "@/lib/bank-feed/routine-clusters";
 import { formatMoney, formatSignedMoney } from "./format";
 import { RelativeTime } from "./relative-time";
 import type { FeedRow } from "./types";
+import { HoldButton } from "./HoldButton";
 import { undoStatus, UndoStatusIcon } from "./UndoPanel";
-import { useRememberedScroll } from "./use-remembered-scroll";
 
 interface KanbanBoardProps {
   clientName: string;
@@ -46,11 +56,12 @@ interface KanbanBoardProps {
   selectedTxId: string | null;
   batchSyncState: ButtonState;
   onOpenTxDrawer: (txId: string) => void;
-  onRetryAccountPull: (accountId: string) => Promise<void>;
-  onApproveBatch: (txIds: string[]) => void;
-  onApproveSingle: (txId: string) => void;
-  onFinishMatchingQbo: (txId: string) => void;
-  onRecheckQboStatus: (txId: string) => void;
+  /** These five resolve to whether they worked. The board confirms before calling them. */
+  onRetryAccountPull: (accountId: string) => Promise<boolean>;
+  onApproveSingle: (txId: string) => Promise<boolean>;
+  onFinishMatchingQbo: (txId: string) => Promise<boolean>;
+  onRecheckQboStatus: (txId: string) => Promise<boolean>;
+  onApproveBatch: (txIds: string[]) => Promise<boolean>;
   onAskClient: (txId: string) => void;
   onUndoSync: (txId: string) => void;
   onSwitchToTable: () => void;
@@ -73,15 +84,19 @@ export function KanbanBoard({
   onUndoSync,
   onSwitchToTable,
 }: KanbanBoardProps) {
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [clustersExpanded, setClustersExpanded] = useState(false);
+
   const readyRoutineTxs = transactions.filter(
     (t) => t.readiness === "ready" && t.proposedAction === "categorize",
   );
+  const routineClusters = buildRoutineClusters(transactions);
+  const visibleChips = routineClusters.slice(0, 6);
+  const hiddenClusterCount = Math.max(0, routineClusters.length - visibleChips.length);
   const preSelectedBatchTxs = transactions.filter(
     (t) => t.readiness === "ready" && t.selectedForBulk,
   );
   const routineTotal = readyRoutineTxs.reduce((sum, t) => sum + Math.abs(t.amount), 0);
-  const sampleTx =
-    readyRoutineTxs.find((t) => t.id === "tx-figma-120") ?? readyRoutineTxs[0] ?? null;
 
   const incompleteAccounts = accounts.filter(
     (a) =>
@@ -113,72 +128,192 @@ export function KanbanBoard({
   return (
     // The bottom padding keeps the last cards clear of the floating dock.
     <div className="flex flex-col gap-4 pb-16">
-      {/* Routine Fast-Lane Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
-            <Sparkles className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-foreground">
-                Routine Fast-Lane ·{" "}
-                <NumberTicker
-                  value={readyRoutineTxs.length}
-                  duration={0.5}
-                  className="tabular-nums"
-                />{" "}
-                ready rows (${formatMoney(routineTotal)})
-              </span>
-              <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                Kept off Kanban
-              </span>
+      {/* Routine Fast-Lane Strip (grouped by merchant rule) */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card/80 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
+              <Sparkles className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  Routine Fast-Lane ·{" "}
+                  <NumberTicker
+                    value={readyRoutineTxs.length}
+                    duration={0.5}
+                    className="tabular-nums"
+                  />{" "}
+                  ready rows (${formatMoney(routineTotal)})
+                </span>
+                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  Kept off Kanban
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground max-sm:min-h-[3lh]">
+                {clientName} routine charges across {routineClusters.length}{" "}
+                {routineClusters.length === 1 ? "merchant rule" : "merchant rules"} (94%+ AI
+                confidence). Spot-check 1 per rule or approve in bulk.
+              </p>
             </div>
-            <p className="text-[11px] text-muted-foreground max-sm:min-h-[3lh]">
-              {clientName} routine charges (94%+ AI confidence). Spot-check or bulk-approve{" "}
-              {preSelectedBatchTxs.length} selected rows to QuickBooks.
-            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {routineClusters.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setClustersExpanded((v) => !v)}
+                className="rounded-lg"
+              >
+                <Layers className="size-3.5 text-primary" />
+                {clustersExpanded ? "Compact Rules" : `All Rules (${routineClusters.length})`}
+                <ChevronDown
+                  className={cn(
+                    "size-3.5 transition-transform duration-150 ease-(--ease-out)",
+                    clustersExpanded && "rotate-180",
+                  )}
+                />
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onSwitchToTable} className="rounded-lg">
+              View Table
+            </Button>
+            <StatefulButton
+              state={batchSyncState}
+              size="sm"
+              variant="primary"
+              disabled={preSelectedBatchTxs.length === 0 && batchSyncState === "idle"}
+              loadingText="Syncing to QBO"
+              successText="Synced"
+              icon={<ArrowRight className="size-3.5" />}
+              aria-haspopup="dialog"
+              onClick={() => {
+                if (preSelectedBatchTxs.length === 0) return;
+                setConfirmation(
+                  confirmApproveBatch(preSelectedBatchTxs, () =>
+                    onApproveBatch(preSelectedBatchTxs.map((t) => t.id)),
+                  ),
+                );
+              }}
+              className="w-[168px] rounded-lg"
+            >
+              Approve {preSelectedBatchTxs.length} &amp; Sync
+            </StatefulButton>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {sampleTx && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => onOpenTxDrawer(sampleTx.id)}
-              className="w-[186px] rounded-lg"
-            >
-              <span className="truncate">
-                Spot-check ({sampleTx.cleanMerchant} ${formatMoney(sampleTx.amount)})
-              </span>
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" onClick={onSwitchToTable} className="rounded-lg">
-            View Table
-          </Button>
-          <StatefulButton
-            state={batchSyncState}
-            size="sm"
-            variant="primary"
-            disabled={preSelectedBatchTxs.length === 0 && batchSyncState === "idle"}
-            loadingText="Syncing to QBO"
-            successText="Synced"
-            icon={<ArrowRight className="size-3.5" />}
-            onClick={() =>
-              onApproveBatch(
-                preSelectedBatchTxs.length > 0
-                  ? preSelectedBatchTxs.map((t) => t.id)
-                  : readyRoutineTxs.map((t) => t.id),
-              )
-            }
-            className="w-[168px] rounded-lg"
-          >
-            Approve{" "}
-            {preSelectedBatchTxs.length > 0 ? preSelectedBatchTxs.length : readyRoutineTxs.length}{" "}
-            &amp; Sync
-          </StatefulButton>
-        </div>
+        {routineClusters.length > 0 &&
+          (clustersExpanded ? (
+            <div className="grid grid-cols-1 gap-2 border-t border-border/70 pt-3 sm:grid-cols-2 lg:grid-cols-3">
+              {routineClusters.map((cluster) => {
+                const hasVariance = cluster.outlierIds.size > 0;
+                const amountLabel =
+                  cluster.minAmount !== cluster.maxAmount
+                    ? `$${formatMoney(cluster.minAmount)}–$${formatMoney(cluster.maxAmount)}`
+                    : `$${formatMoney(cluster.minAmount)}`;
+                return (
+                  <div
+                    key={cluster.key}
+                    className="flex flex-col justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {cluster.merchant}
+                          </span>
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                            ×{cluster.rows.length}
+                          </span>
+                          {hasVariance && (
+                            <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                              {cluster.outlierIds.size} outlier
+                            </span>
+                          )}
+                          {cluster.editedCount > 0 && (
+                            <span className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                              {cluster.editedCount} edited
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                          {cluster.category} · {amountLabel} each ·{" "}
+                          <span className="font-medium text-foreground tabular-nums">
+                            ${formatMoney(cluster.totalAmount)}
+                          </span>{" "}
+                          total
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium text-muted-foreground tabular-nums">
+                        {cluster.lowestConfidence}%+
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onOpenTxDrawer(cluster.rows[0].id)}
+                        className="h-7 rounded-md px-2.5 text-[11px]"
+                      >
+                        Spot-check 1 of {cluster.rows.length} →
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-haspopup="dialog"
+                        onClick={() =>
+                          setConfirmation(
+                            confirmApproveBatch(cluster.rows, () =>
+                              onApproveBatch(cluster.rows.map((r) => r.id)),
+                            ),
+                          )
+                        }
+                        className="h-7 rounded-md px-2.5 text-[11px] font-semibold"
+                      >
+                        Approve {cluster.rows.length}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2.5">
+              {visibleChips.map((cluster) => (
+                <button
+                  key={cluster.key}
+                  type="button"
+                  onClick={() => onOpenTxDrawer(cluster.rows[0].id)}
+                  className="inline-flex press items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-left text-[11px] transition-[transform,border-color,background-color] duration-150 ease-(--ease-out) hover:border-border-strong hover:bg-card"
+                >
+                  <span className="font-semibold text-foreground">{cluster.merchant}</span>
+                  <span className="rounded bg-muted px-1 py-0.5 text-[10px] font-semibold text-foreground tabular-nums">
+                    ×{cluster.rows.length}
+                  </span>
+                  <span className="text-muted-foreground tabular-nums">
+                    · ${formatMoney(cluster.totalAmount)}
+                  </span>
+                  {cluster.outlierIds.size > 0 && (
+                    <span
+                      title={`${cluster.outlierIds.size} amount outlier(s)`}
+                      className="size-1.5 rounded-full bg-amber-500"
+                    />
+                  )}
+                </button>
+              ))}
+              {hiddenClusterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setClustersExpanded(true)}
+                  className="inline-flex press items-center rounded-lg border border-dashed border-border px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+                >
+                  +{hiddenClusterCount} more rules
+                </button>
+              )}
+            </div>
+          ))}
       </div>
 
       {/* 4-Column Exception Triage Kanban */}
@@ -209,15 +344,17 @@ export function KanbanBoard({
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
-                <RefreshButton
-                  onRefresh={() => onRetryAccountPull(acc.id)}
-                  labels={{
-                    refresh: "Retry (Keep Edits)",
-                    refreshing: `Pulling ${Math.max(1, acc.qboForReviewCount - acc.aqqruePulledCount)}...`,
-                    updated: `${acc.qboForReviewCount}/${acc.qboForReviewCount} Synced`,
-                  }}
-                  className="h-7 min-w-[146px] justify-center rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
-                />
+                <Button
+                  size="sm"
+                  aria-haspopup="dialog"
+                  onClick={() =>
+                    setConfirmation(confirmPull(acc, () => onRetryAccountPull(acc.id)))
+                  }
+                  className="h-7 min-w-[146px] rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
+                >
+                  <RefreshCw className="size-3" />
+                  Retry (Keep Edits)
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -272,7 +409,14 @@ export function KanbanBoard({
                   {isTimeout ? (
                     <Button
                       size="sm"
-                      onClick={() => onRecheckQboStatus(tx.id)}
+                      aria-haspopup="dialog"
+                      onClick={() =>
+                        setConfirmation(
+                          confirmRecheck(tx, accountLabel(tx.accountId), () =>
+                            onRecheckQboStatus(tx.id),
+                          ),
+                        )
+                      }
                       className="h-7 rounded-lg bg-amber-700 px-2.5 text-[11px] text-white hover:bg-amber-800"
                     >
                       <RefreshCw className="size-3" />
@@ -281,7 +425,14 @@ export function KanbanBoard({
                   ) : (
                     <Button
                       size="sm"
-                      onClick={() => onFinishMatchingQbo(tx.id)}
+                      aria-haspopup="dialog"
+                      onClick={() =>
+                        setConfirmation(
+                          confirmFinishMatch(tx, accountLabel(tx.accountId), () =>
+                            onFinishMatchingQbo(tx.id),
+                          ),
+                        )
+                      }
                       className="h-7 rounded-lg bg-amber-700 px-2.5 text-[11px] text-white hover:bg-amber-800"
                     >
                       <Link2 className="size-3" />
@@ -362,7 +513,14 @@ export function KanbanBoard({
                   <Button
                     size="sm"
                     disabled={isSyncing || (tx.proposedAction === "split" && !isSplitBalanced(tx))}
-                    onClick={() => onApproveSingle(tx.id)}
+                    aria-haspopup="dialog"
+                    onClick={() =>
+                      setConfirmation(
+                        confirmApprove(tx, accountLabel(tx.accountId), () =>
+                          onApproveSingle(tx.id),
+                        ),
+                      )
+                    }
                     className="h-7 rounded-lg px-2.5 text-[11px]"
                   >
                     <CheckCircle2 className="size-3" />
@@ -606,6 +764,8 @@ export function KanbanBoard({
           onUndoSync={onUndoSync}
         />
       )}
+
+      <ConfirmAction confirmation={confirmation} onClose={() => setConfirmation(null)} />
     </div>
   );
 }
@@ -631,28 +791,28 @@ function ClearedQboDock({
       <MorphPopoverTrigger>
         <button
           type="button"
-          className={cn(
-            "relative flex w-[calc(100vw-6rem)] items-center justify-between gap-3 overflow-hidden rounded-full border border-border bg-background/95 p-4 text-xs shadow-[0_10px_28px_-8px_rgb(0_0_0/0.18)] backdrop-blur-md transition-[transform,border-color,background-color] duration-150 ease-(--ease-out) sm:w-[30rem]",
-            open
-              ? "border-primary/60 bg-card"
-              : "[@media(hover:hover)_and_(pointer:fine)]:hover:border-border-strong",
-          )}
+          className="group grid w-[calc(100vw-6rem)] grid-cols-[auto_1fr_auto] items-center gap-3 rounded-2xl border border-border bg-background py-3 pr-3 pl-4 text-left text-xs shadow-[0_10px_28px_-8px_rgb(0_0_0/0.18)] transition-colors duration-150 sm:w-[30rem] md:w-[32.5rem] [@media(hover:hover)_and_(pointer:fine)]:hover:border-border-strong"
         >
-          <span
-            aria-hidden
-            className="pointer-events-none absolute top-0 right-5 left-5 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent"
-          />
-          <span className="inline-flex items-center gap-1.5 font-semibold text-foreground tabular-nums">
-            <CheckCircle2 className="size-3.5 text-primary" />
-            <NumberTicker value={clearedTxs.length} duration={0.45} /> Cleared in QBO
-          </span>
-          {latest && (
-            <span className="hidden border-l border-border pl-3 text-[11px] text-muted-foreground sm:inline">
-              Last: {latest.cleanMerchant} {formatSignedMoney(latest.amount)}
+          <span className="inline-flex items-center gap-2 font-semibold text-foreground tabular-nums">
+            <CheckCircle2 className="size-4 text-primary" />
+            <span>
+              <NumberTicker value={clearedTxs.length} duration={0.45} /> Cleared in QBO
             </span>
-          )}
-          <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
-            {open ? "Hide" : "Review & Undo"}
+          </span>
+          <span className="truncate text-[11px] text-muted-foreground">
+            {latest && (
+              <span className="hidden border-l border-border pl-3 sm:inline">
+                Last: {latest.cleanMerchant} {formatSignedMoney(latest.amount)}
+              </span>
+            )}
+          </span>
+          {/* Pressing shrinks only this: the panel is placed by measuring the whole bar. */}
+          <span className="inline-flex h-7 items-center gap-1 rounded-lg bg-muted px-2.5 text-[11px] font-medium text-foreground transition-transform duration-120 ease-(--ease-out) group-active:scale-[0.97]">
+            {/* Both labels take up the space, so the button is one width open or closed. */}
+            <span className="grid text-center *:[grid-area:1/1]">
+              <span className={cn(open && "invisible")}>Review &amp; Undo</span>
+              <span className={cn(!open && "invisible")}>Hide</span>
+            </span>
             <ChevronUp
               className={cn(
                 "size-3 transition-transform duration-200 ease-(--ease-out)",
@@ -666,9 +826,9 @@ function ClearedQboDock({
       <MorphPopoverContent
         side="top"
         align="start"
-        sideOffset={10}
+        sideOffset={8}
         radius={16}
-        className="w-[min(92vw,520px)] overflow-hidden p-0"
+        className="w-[calc(100vw-2rem)] overflow-hidden p-0 sm:w-[30rem] md:w-[32.5rem]"
       >
         <div className="flex items-center justify-between gap-3 border-b border-border bg-card/70 px-4 py-3">
           <div className="flex items-center gap-2">
@@ -739,21 +899,10 @@ function ClearedQboDock({
                       {status}
                     </button>
                   ) : (
-                    <HoldActionButton
-                      type="horizontal"
-                      holdDuration={1100}
-                      labelClassName="text-[11px] tracking-normal"
-                      holdingLabel="Keep holding..."
-                      completeLabel="Unmatching..."
-                      onHoldComplete={() => onUndoSync(tx.id)}
-                      className="h-7 w-full min-w-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-                      fillClassName="-left-6 bg-rose-600/20 [&_svg]:text-rose-600/20"
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <Undo2 className="size-3" />
-                        Hold to Undo
-                      </span>
-                    </HoldActionButton>
+                    <HoldButton onHold={() => onUndoSync(tx.id)} className="h-7 w-full text-[11px]">
+                      <Undo2 className="size-3" />
+                      Hold to Undo
+                    </HoldButton>
                   )}
                 </div>
               </div>
@@ -806,7 +955,6 @@ export function KanbanColumn({
       ro.disconnect();
     };
   }, [count, updateScroll]);
-  useRememberedScroll(title, scrollRef);
 
   const toneClass = {
     amber: "border-amber-300/70 bg-amber-50/40 dark:bg-amber-950/10",

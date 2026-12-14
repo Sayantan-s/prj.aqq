@@ -42,7 +42,9 @@ Full design: `.docs/API_LLD.md`. The UI runs on it; nothing in the browser holds
 
 **State.** `src/app/page.tsx` renders `BankFeedWorkspace`, which reads the active client through `use-bank-feed.ts` and owns every action. The views (`AccountStrip`, `KanbanBoard`, `FeedTable`, `InspectorDrawer`, `SyncLogDrawer`) take data and callbacks as props and keep only local UI state. `FeedRow` (`types.ts`) is an API transaction plus what the screen needs. Edits go through `use-row-edits.ts`, which shows them at once and saves one `PATCH` at a time per row; wait for it before approving. Every finished mutation refetches all queries.
 
-**Place.** The client, view, account, table tab and search, open row, chat and sync log live in the URL, not in `useState`: read `place` and change it with `go` (`use-place.ts`). `src/proxy.ts` redirects the bare address to the last place, kept in a cookie. To add a field, and for what is stored where, see `.docs/RESUME_WHERE_YOU_LEFT_OFF.md`.
+**Place.** Only the client, view and account are remembered. They live in the URL, not in `useState`: read `place` and change it with `go` (`use-place.ts`). `src/proxy.ts` redirects the bare address to the last place, kept in a cookie. The open row, chat, sync log, table tab and search are ordinary state in `BankFeedWorkspace` and start fresh on every visit.
+
+**Confirmations.** Inside a Kanban column, and for the bulk approval above the board, anything that saves to the server asks first through `ConfirmAction.tsx`, which shows what will happen and stays open if it fails. Opening the drawer, a chat or the table does not ask.
 
 **Messenger** (`src/components/messenger/`) is a floating inbox across all clients. One conversation is one transaction's thread. It is built from beUI's message components in `src/components/agents/`.
 
@@ -59,7 +61,7 @@ Each view groups rows by `readiness` independently, so adding or changing a stat
 
 **Seed data** (`src/server/bank-feed/seed-data.ts`, typed by `seed-types.ts`) is assembled, not listed. `ACCOUNT_BLUEPRINTS` sets each account's QuickBooks and pulled counts, `EXPLICIT_TRANSACTIONS` holds the scenario rows, and generated routine rows fill each account up to its `pulledCount`. `MISSING_SYNC_ROWS`, keyed `clientId:accountId`, supplies the rows a pull retry recovers. Account ids are unique only within a client. Some transaction ids (such as `tx-amazon-86`, `tx-figma-120`, `tx-gusto-14500`) are hardcoded in components and tests, so search before renaming one.
 
-**UI primitives** in `src/components/motion/` are beUI source installed through the `@beui` registry in `components.json`, along with `src/lib/hooks/`, `src/lib/sounds/` and helpers such as `layers.ts` and `ease.ts`. Reuse these before writing new controls, and check for local changes before reinstalling one, since that overwrites the file. Already changed locally: `command-palette.tsx` (`loading`) and `table/` (`skeleton` per column, `scrollRef`).
+**UI primitives** in `src/components/motion/` are beUI source installed through the `@beui` registry in `components.json`, along with `src/lib/hooks/`, `src/lib/sounds/` and helpers such as `layers.ts` and `ease.ts`. Reuse these before writing new controls, and check for local changes before reinstalling one, since that overwrites the file. Already changed locally: `command-palette.tsx` (`loading`), `radio.tsx` (`label` and `description` take any content) and `table/` (`skeleton` per column).
 
 ## Stack details that affect how you write code
 
@@ -77,8 +79,8 @@ Each view groups rows by `readiness` independently, so adding or changing a stat
 - QuickBooks, AI, document/task processing, and client communication are all mocked; the real backend owns integrations and accounting logic. Don't build real integrations.
 - Nothing is written to QuickBooks without the accountant's approval, and they must see what will happen before approving.
 - **Confidence is not readiness.** Aqqrue can be sure a withdrawal is payroll and still be blocked on a missing report. Model and display them separately.
-- **Posting has two steps**: the entry is created in QuickBooks, then the bank-feed row is matched to it and moves to Categorized. The first can succeed without the second; recovery finishes the match and must never create the entry again. See `.docs/APPROVE_UNDO_AND_CORRECT.md`.
-- **Undo checks QuickBooks first.** Never undo a reconciled, closed-period or already corrected entry, and never discard edits made in QuickBooks unless the accountant saw that exact version. Fixing a locked entry is a separate correction that is drafted, approved, dated in an open period, and never touches the bank account. See `.docs/APPROVE_UNDO_AND_CORRECT.md`.
+- **Posting has two steps**: the entry is created in QuickBooks, then the bank-feed row is matched to it and moves to Categorized. The first can succeed without the second; recovery finishes the match and must never create the entry again.
+- **Undo checks QuickBooks first.** Never undo a reconciled, closed-period or already corrected entry, and never discard edits made in QuickBooks unless the accountant saw that exact version. Fixing a locked entry is a separate correction that is drafted, approved, dated in an open period, and never touches the bank account.
 - **Sync status is per account** and compares QuickBooks' For Review count with the rows imported. Retrying an incomplete pull must keep work already started.
 - Split lines must add up to the bank amount.
 - Rows waiting on the client or a document must not block work on other rows, and must be easy to find and resume once the answer arrives.

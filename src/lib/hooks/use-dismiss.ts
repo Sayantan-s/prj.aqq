@@ -1,13 +1,7 @@
 "use client";
 
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
-import {
-  inLayerAbove,
-  inOtherLayer,
-  type Layer,
-  openLayer,
-  ownsEscape,
-} from "@/lib/layers";
+import { inLayerAbove, inOtherLayer, type Layer, openLayer, ownsEscape } from "@/lib/layers";
 
 /**
  * What the dismissing gesture does to the control it landed on.
@@ -118,9 +112,7 @@ export function useDismiss(
       Boolean(ref?.current?.contains(target)) ||
       (target instanceof Element && Boolean(ignoreRef.current?.(target)));
     const layer: Layer = {
-      contains: layerRef
-        ? (target) => Boolean(layerRef.current?.contains(target))
-        : inside,
+      contains: layerRef ? (target) => Boolean(layerRef.current?.contains(target)) : inside,
       escape: dismissOnEscape,
     };
     const closeLayer = openLayer(layer);

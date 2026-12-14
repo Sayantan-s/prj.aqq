@@ -172,9 +172,9 @@ export function Select({
   const rootRef = useRef<HTMLDivElement>(null);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const [internal, setInternal] = useState(defaultValue);
-  const [labels, setLabels] = useState<
-    Map<string, { label: string; disabled: boolean }>
-  >(new Map());
+  const [labels, setLabels] = useState<Map<string, { label: string; disabled: boolean }>>(
+    new Map(),
+  );
   const [placement, setPlacement] = useState<Placement>("bottom");
   const [instant, setInstant] = useState(false);
 
@@ -209,10 +209,7 @@ export function Select({
   const close = useCallback(
     (quiet = false, now = false) => {
       const trigger = document.getElementById(`${baseId}-trigger`);
-      if (
-        rootRef.current?.contains(document.activeElement) &&
-        document.activeElement !== trigger
-      )
+      if (rootRef.current?.contains(document.activeElement) && document.activeElement !== trigger)
         trigger?.focus();
       setOpen(false, quiet, now);
     },
@@ -352,10 +349,7 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
       // `detail` is 0 for a click the keyboard made (Enter, Space): no unfold.
       onClick={(event) => ctx.setOpen(!ctx.open, false, event.detail === 0)}
       onKeyDown={(event) => {
-        if (
-          !ctx.open &&
-          (event.key === "ArrowDown" || event.key === "ArrowUp")
-        ) {
+        if (!ctx.open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
           event.preventDefault();
           ctx.setOpen(true, false, true);
         }
@@ -367,18 +361,14 @@ export function SelectTrigger({ className, children }: SelectTriggerProps) {
         borderBottomRightRadius: ctx.reduce || isTop ? TRIGGER_RADIUS : nearRadius,
       }}
       className={cn(
-        "relative z-10 flex h-10 w-full items-center justify-between gap-2 border border-border bg-background px-4 text-sm text-foreground outline-none transition-colors",
+        "relative z-10 flex h-10 w-full items-center justify-between gap-2 border border-border bg-background px-4 text-sm text-foreground transition-colors outline-none",
         "hover:border-(--color-border-strong) focus-visible:ring-2 focus-visible:ring-foreground/20",
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
     >
       {children}
-      <motion.span
-        aria-hidden
-        style={{ rotate }}
-        className="text-muted-foreground"
-      >
+      <motion.span aria-hidden style={{ rotate }} className="text-muted-foreground">
         <ChevronDown className="h-4 w-4" />
       </motion.span>
     </motion.button>
@@ -556,17 +546,13 @@ export function SelectContent({ className, children }: SelectContentProps) {
       // sits above or below depending on available space
       className={cn(
         // The same soft shadow as the menus, so floating lists read as one family.
-        "absolute left-0 right-0 z-20 overflow-hidden border border-border bg-background shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)]",
+        "absolute right-0 left-0 z-20 overflow-hidden border border-border bg-background shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)]",
         isTop ? "bottom-full" : "top-full",
         className,
       )}
     >
       <ActiveOptionContext.Provider value={active}>
-        <motion.div
-          initial={false}
-          animate={open ? "show" : "hidden"}
-          className="p-2"
-        >
+        <motion.div initial={false} animate={open ? "show" : "hidden"} className="p-2">
           {children}
         </motion.div>
       </ActiveOptionContext.Provider>
@@ -584,12 +570,7 @@ export interface SelectItemProps {
   children: ReactNode;
 }
 
-export function SelectItem({
-  value,
-  disabled = false,
-  className,
-  children,
-}: SelectItemProps) {
+export function SelectItem({ value, disabled = false, className, children }: SelectItemProps) {
   const ctx = useSelectContext("SelectItem");
   const { activeId, glide, setActive } = useContext(ActiveOptionContext);
   const selected = ctx.value === value;

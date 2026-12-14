@@ -18,7 +18,6 @@ import { omitKey } from "@/lib/omit-key";
 import { cn } from "@/lib/utils";
 import { draftQuestion, parseContact, type Topic } from "./conversation";
 import { Inbox } from "./Inbox";
-import { dropSentDraft, saveDraft, useSavedDrafts } from "./saved-drafts";
 import { ThreadSkeleton } from "./skeletons";
 import { type Outgoing, Thread } from "./Thread";
 
@@ -43,8 +42,8 @@ const countMine = (messages: { sender: string }[]) =>
 
 /**
  * One inbox for every client, floating over whichever feed is open. Opening a chat never changes
- * the feed behind it; only reviewing its row does. Stays mounted while closed, so failed messages are
- * still there on return. Unsent text is also saved in this browser, so it survives leaving the app.
+ * the feed behind it; only reviewing its row does. Stays mounted while closed, so failed and
+ * unsent messages are still there when it opens again.
  */
 export function Messenger({
   activeClientId,
@@ -60,8 +59,6 @@ export function Messenger({
   const reduce = useReducedMotion() ?? false;
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const savedDrafts = useSavedDrafts();
-  // What was typed since the app opened. It wins over what was saved before.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [outbox, setOutbox] = useState<Record<string, Outgoing>>({});
 
@@ -91,21 +88,14 @@ export function Messenger({
     onOpenChange(false);
   };
 
-  const showDraft = (id: string, text: string) => setDrafts((prev) => ({ ...prev, [id]: text }));
-  const setDraft = (id: string, text: string) => {
-    showDraft(id, text);
-    saveDraft(id, text);
-  };
+  const setDraft = (id: string, text: string) => setDrafts((prev) => ({ ...prev, [id]: text }));
   const clearOutgoing = (id: string) => setOutbox((prev) => omitKey(prev, id));
 
   const send = async (id: string, text: string) => {
     setOutbox((prev) => ({ ...prev, [id]: { text, failed: false, after: countMine(messages) } }));
-    showDraft(id, "");
-    // Stays saved until it is sent, in case that fails or the tab closes first.
-    saveDraft(id, text);
+    setDraft(id, "");
     try {
       await ask.mutateAsync({ path: { transactionId: id }, body: { text } });
-      dropSentDraft(id, text);
       await inbox.refetch();
       clearOutgoing(id);
     } catch {
@@ -122,7 +112,6 @@ export function Messenger({
   return (
     // Below drawers (z-50): there, the drawer's own actions matter more.
     <div className="fixed right-4 bottom-4 z-40 sm:right-6">
-      {/* Already open on return, so it doesn't pop in again. */}
       <AnimatePresence initial={false}>
         {open && (
           <motion.section
@@ -183,7 +172,6 @@ export function Messenger({
                 typing={typingIds.includes(topic.transactionId)}
                 draft={
                   drafts[topic.transactionId] ??
-                  savedDrafts[topic.transactionId] ??
                   (inbox.isPending || messages.length > 0 ? "" : draftQuestion(topic))
                 }
                 activeClientId={activeClientId}

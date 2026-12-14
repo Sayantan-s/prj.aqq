@@ -1,15 +1,8 @@
 "use client";
 // beui.dev/components/motion/combobox
 
-export {
-  ComboboxContent,
-  type ComboboxContentProps,
-} from "./combobox/content";
-export {
-  Combobox,
-  type ComboboxFilter,
-  type ComboboxProps,
-} from "./combobox/context";
+export { ComboboxContent, type ComboboxContentProps } from "./combobox/content";
+export { Combobox, type ComboboxFilter, type ComboboxProps } from "./combobox/context";
 export {
   ComboboxEmpty,
   type ComboboxEmptyProps,
@@ -24,10 +17,7 @@ export {
   ComboboxSeparator,
   type ComboboxSeparatorProps,
 } from "./combobox/list";
-export {
-  type ComboboxMessages,
-  comboboxMessages,
-} from "./combobox/messages";
+export { type ComboboxMessages, comboboxMessages } from "./combobox/messages";
 export {
   ComboboxInput,
   type ComboboxInputProps,

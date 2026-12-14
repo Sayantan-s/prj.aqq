@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   acceptQboVersionMutation,
   type ApiFailure,
@@ -25,11 +25,24 @@ import {
   type Transaction,
   undoTransactionMutation,
   unwrap,
+  type UpdateTransactionRequest,
 } from "@/lib/api";
 import type { FeedRow } from "./types";
 import { useRowEdits } from "./use-row-edits";
 
 type Busy = "syncing_to_qbo" | "undoing_qbo";
+
+const NEW_ROW_TTL_MS = 20_000;
+const NEW_ROW_ENTER_MS = 1_200;
+
+/** "Remember" is about future charges, so on its own it isn't an edit. The server agrees. */
+const changesEntry = (draft: UpdateTransactionRequest = {}) =>
+  Object.entries(draft).some(([key, value]) => key !== "rememberRule" && value !== undefined);
+
+interface NewRowTiming {
+  enterUntil: number;
+  expiresAt: number;
+}
 
 /**
  * One client's feed and everything the accountant can do to it. Actions report their own failures
@@ -44,6 +57,70 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
 
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const [newRows, setNewRows] = useState<Record<string, NewRowTiming>>({});
+
+  useEffect(() => {
+    const entries = Object.entries(newRows);
+    if (entries.length === 0) return;
+
+    const now = Date.now();
+    let nextTick = Number.POSITIVE_INFINITY;
+    for (const [, timing] of entries) {
+      if (timing.enterUntil > now) nextTick = Math.min(nextTick, timing.enterUntil);
+      nextTick = Math.min(nextTick, timing.expiresAt);
+    }
+
+    const timer = window.setTimeout(
+      () => {
+        const cutoff = Date.now();
+        setNewRows((prev) => {
+          const next: Record<string, NewRowTiming> = {};
+          let changed = false;
+          for (const [id, timing] of Object.entries(prev)) {
+            if (timing.expiresAt <= cutoff) {
+              changed = true;
+              continue;
+            }
+            if (timing.enterUntil > 0 && timing.enterUntil <= cutoff) {
+              next[id] = { enterUntil: 0, expiresAt: timing.expiresAt };
+              changed = true;
+            } else {
+              next[id] = timing;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      Math.max(0, nextTick - now),
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [newRows]);
+
+  const newRowIds = useMemo(() => new Set(Object.keys(newRows)), [newRows]);
+  const justArrivedRowIds = useMemo(
+    () =>
+      new Set(
+        Object.entries(newRows)
+          .filter(([, timing]) => timing.enterUntil > 0)
+          .map(([id]) => id),
+      ),
+    [newRows],
+  );
+
+  const highlightNew = (ids: string[]) => {
+    const now = Date.now();
+    const timing = { enterUntil: now + NEW_ROW_ENTER_MS, expiresAt: now + NEW_ROW_TTL_MS };
+    setNewRows((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, timing])) }));
+  };
+
+  const dropNewRows = (ids: string[]) => {
+    const drop = new Set(ids);
+    setNewRows((prev) => {
+      if (ids.every((id) => !(id in prev))) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([id]) => !drop.has(id)));
+    });
+  };
 
   /** Shows a response straight away instead of waiting for the refresh that follows it. */
   const showSaved = (...saved: Transaction[]) => {
@@ -78,7 +155,7 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
       ...draft,
       // The editor gives every line an id, though the API lets new ones omit it.
       splitLines: (draft?.splitLines as SplitLine[] | undefined) ?? tx.splitLines,
-      userEdited: tx.userEdited || draft !== undefined,
+      userEdited: tx.userEdited || changesEntry(draft),
       readiness: busy[tx.id] ?? tx.readiness,
     };
     return {
@@ -120,15 +197,26 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
       (accounts.isLoadingError ? accounts.error : null) ??
       (transactions.isLoadingError ? transactions.error : null),
     edit: edits.edit,
+    editMany: (ids: string[], patch: Parameters<typeof edits.edit>[1]) => {
+      for (const id of ids) edits.edit(id, patch, "now");
+    },
     save: edits.save,
 
     tick: (ids: string[], checked: boolean) =>
       setTicked((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, checked])) })),
 
+    newRowIds,
+    justArrivedRowIds,
+    /** Marks rows as new from now, for when they are first seen some time after the pull. */
+    highlightNew,
     /** Rejects on failure, which is how the refresh button knows not to say "Synced". */
     pull: async (accountId: string) => {
       try {
-        return (await pull.mutateAsync({ path: { clientId, accountId } })).data;
+        const { data } = await pull.mutateAsync({ path: { clientId, accountId } });
+        if (data.recoveredTransactions.length > 0) {
+          highlightNew(data.recoveredTransactions.map((t) => t.id));
+        }
+        return data;
       } catch (failure) {
         if (isApiFailure(failure)) onFailure(failure);
         throw failure;
@@ -141,6 +229,7 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
         showSaved(...data.results.map((r) => r.transaction));
         // So a row that is later undone doesn't come back already ticked.
         setTicked((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, false])) }));
+        dropNewRows(ids);
         return data;
       }),
 
@@ -205,6 +294,7 @@ export function useBankFeed(clientId: string, onFailure: (failure: ApiFailure) =
         const { data } = await reset.mutateAsync({});
         edits.discardAll();
         setTicked({});
+        setNewRows({});
         return data;
       }),
   };

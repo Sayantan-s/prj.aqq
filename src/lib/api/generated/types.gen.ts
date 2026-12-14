@@ -25,6 +25,7 @@ export type ClientSummary = {
         incompleteAccountCount: number;
         matchChoiceCount: number;
         qboFaultCount: number;
+        clearedCount: number;
         /**
          * Waiting on the client, or still to be asked
          */

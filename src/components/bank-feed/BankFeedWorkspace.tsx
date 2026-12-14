@@ -24,7 +24,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/motion/tabs";
 import { TooltipProvider } from "@/components/motion/tooltip";
 import { parseContact, type Topic, toTopic } from "@/components/messenger/conversation";
 import { Messenger } from "@/components/messenger/Messenger";
-import { forgetDrafts } from "@/components/messenger/saved-drafts";
 import {
   type ApiFailure,
   type ClientSummary,
@@ -36,9 +35,10 @@ import {
 } from "@/lib/api";
 import { ERROR_STATUS } from "@/lib/bank-feed/constants";
 import { DEFAULT_PLACE, type Place, type ViewMode } from "@/lib/bank-feed/place";
+import { buildRoutineClusters, findRoutineCluster } from "@/lib/bank-feed/routine-clusters";
 import { cn } from "@/lib/utils";
 import { AccountStrip } from "./AccountStrip";
-import { FeedTable } from "./FeedTable";
+import { FeedTable, type TableTab } from "./FeedTable";
 import { formatMoney } from "./format";
 import { InspectorDrawer } from "./InspectorDrawer";
 import { KanbanBoard } from "./KanbanBoard";
@@ -48,7 +48,6 @@ import { AccountStripSkeleton, ClientListSkeleton, KanbanSkeleton } from "./skel
 import type { UndoActions } from "./UndoPanel";
 import { useBankFeed } from "./use-bank-feed";
 import { usePlace } from "./use-place";
-import { forgetScroll, ScrollViewContext, useRememberedPageScroll } from "./use-remembered-scroll";
 
 const replyToastId = (transactionId: string) => `reply-${transactionId}`;
 const matchToastId = (transactionId: string) => `match-${transactionId}`;
@@ -57,15 +56,24 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   const queryClient = useQueryClient();
   const [place, go] = usePlace(initialPlace);
   const { client: activeClientId, view: viewMode, account: selectedAccountId } = place;
-  const drawerOpen = place.row !== null;
 
-  // Both panels keep what they were showing while they close, and for the next time they open.
-  const [lastRow, setLastRow] = useState(place.row);
-  if (place.row && place.row !== lastRow) setLastRow(place.row);
-  const [lastChat, setLastChat] = useState(place.chat);
-  if (place.chat && place.chat !== lastChat) setLastChat(place.chat);
-  const selectedTxId = place.row ?? lastRow;
-  const chatId = place.chat ?? lastChat ?? "inbox";
+  // Only for this visit. `place` is what is remembered for the next one.
+  const [openRow, setOpenRow] = useState<{ clientId: string; txId: string } | null>(null);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [tableTab, setTableTab] = useState<TableTab>("all");
+  const [tableSearch, setTableSearch] = useState("");
+  // Changes to start the table again, unsorted and at the top.
+  const [tableRun, setTableRun] = useState(0);
+
+  // Back can change the client under an open row, which belongs to the one being left.
+  const openTxId = openRow?.clientId === activeClientId ? openRow.txId : null;
+  const drawerOpen = openTxId !== null;
+  // The drawer keeps showing its row while it closes.
+  const [lastTxId, setLastTxId] = useState(openTxId);
+  if (openTxId && openTxId !== lastTxId) setLastTxId(openTxId);
+  const selectedTxId = openTxId ?? lastTxId;
   // A chat with no messages yet isn't on the server, so keep what it was opened about.
   const [openedTopic, setOpenedTopic] = useState<Topic | null>(null);
 
@@ -99,6 +107,8 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       ? feed.rows
       : feed.rows.filter((t) => t.accountId === selectedAccountId);
   const selectedTx = feed.rows.find((t) => t.id === selectedTxId) ?? null;
+  const routineClusters = buildRoutineClusters(accountFilteredTxs);
+  const activeRoutineCluster = findRoutineCluster(routineClusters, selectedTxId);
 
   const chatRow = feed.rows.find((t) => t.id === chatId);
   const chatTopic =
@@ -108,12 +118,11 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         ? openedTopic
         : null;
 
-  // Saves the row being left however that happens: closing it, opening another, or going Back.
+  // Saves the row being left however that happens: closing it, opening another, or changing client.
   const saveRow = useEffectEvent((txId: string) => void feed.save(txId));
   useEffect(() => {
-    const txId = place.row;
-    if (txId) return () => saveRow(txId);
-  }, [place.row]);
+    if (openTxId) return () => saveRow(openTxId);
+  }, [openTxId]);
 
   // An old link or a long absence can point at something that is gone.
   const clientGone = clientsQuery.isSuccess && !activeClient;
@@ -135,39 +144,29 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     if (clientGone || accountGone || rowGone) leaveGonePlace();
   }, [clientGone, accountGone, rowGone]);
 
-  const scrollView = feedLoaded
-    ? [
-        activeClientId,
-        viewMode,
-        selectedAccountId,
-        viewMode === "table" ? [place.tab, place.q] : [],
-      ]
-        .flat()
-        .join("|")
-    : null;
-  useRememberedPageScroll(scrollView);
+  const closeDrawer = () => setOpenRow(null);
 
-  const syncFaultClientIds = clients
-    .filter((c) => c.stats.incompleteAccountCount > 0)
-    .map((c) => c.id);
-
-  const handleSelectClient = (clientId: string) =>
-    go({ client: clientId, account: "all", row: null });
+  const handleSelectClient = (clientId: string) => {
+    closeDrawer();
+    go({ client: clientId, account: "all" });
+  };
 
   const handleOpenRow = (clientId: string, txId: string) => {
-    go({ client: clientId, row: txId, chat: null });
+    go({ client: clientId });
+    setOpenRow({ clientId, txId });
+    setChatOpen(false);
     dismissToast(replyToastId(txId));
     dismissToast(matchToastId(txId));
     dismissToast(`undo-${txId}`);
   };
   const handleOpenTxDrawer = (txId: string) => handleOpenRow(activeClientId, txId);
 
-  const closeDrawer = () => go({ row: null });
-
   const handleOpenChat = (topic: Topic) => {
     dismissToast(replyToastId(topic.transactionId));
     setOpenedTopic(topic);
-    go({ row: null, chat: topic.transactionId });
+    closeDrawer();
+    setChatId(topic.transactionId);
+    setChatOpen(true);
   };
   const handleAskClient = (txId: string) => {
     const row = feed.rows.find((t) => t.id === txId);
@@ -194,15 +193,40 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
     });
   };
 
+  /** New rows are first in the table, unless a tab, search, sort or scroll is hiding them. */
+  const handleShowNewRows = (clientId: string, accountId: string, txIds: string[]) => {
+    closeDrawer();
+    setLogOpen(false);
+    setTableTab("all");
+    setTableSearch("");
+    setTableRun((run) => run + 1);
+    go({ client: clientId, view: "table", account: accountId });
+    feed.highlightNew(txIds);
+  };
+
   const handleRetryAccountPull = async (accountId: string) => {
+    const clientId = activeClientId;
     const { account, recoveredTransactions } = await feed.pull(accountId);
+    const newIds = recoveredTransactions.map((t) => t.id);
+    const toastId = `pull-${clientId}-${accountId}`;
     showToast({
+      id: toastId,
       status: "success",
       title: `${account.name} synced (${account.aqqruePulledCount}/${account.qboForReviewCount})`,
       description:
         recoveredTransactions.length > 0
           ? `Recovered ${recoveredTransactions.length} missing row(s). Your in-progress edits were kept.`
           : "QuickBooks has no new rows.",
+      ...(newIds.length > 0 && {
+        duration: 10_000,
+        action: {
+          label: newIds.length === 1 ? "View new row" : `View ${newIds.length} new rows`,
+          onClick: () => {
+            dismissToast(toastId);
+            handleShowNewRows(clientId, accountId, newIds);
+          },
+        },
+      }),
     });
   };
 
@@ -217,7 +241,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   };
 
   const handleApprove = async (txIds: string[], isBatch = false) => {
-    if (txIds.length === 0) return;
+    if (txIds.length === 0) return false;
     const clientId = activeClientId;
     if (isBatch) setBatchSyncState("loading");
     const result = await feed.approve(txIds);
@@ -225,7 +249,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       setBatchSyncState(result && result.matchPendingCount === 0 ? "success" : "error");
       window.setTimeout(() => setBatchSyncState("idle"), 1800);
     }
-    if (!result) return;
+    if (!result) return false;
 
     const stuck = result.results.find((r) => r.outcome === "match_pending")?.transaction;
     if (stuck) {
@@ -237,7 +261,7 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         duration: 0,
         action: { label: "Finish Match →", onClick: () => handleOpenRow(clientId, stuck.id) },
       });
-      return;
+      return true;
     }
     showToast({
       status: "success",
@@ -245,11 +269,12 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       description: 'Verified moved from QBO "For Review" → "Categorized".',
     });
     if (!isBatch) closeDrawer();
+    return true;
   };
 
   const handleFinishMatchingQbo = async (txId: string) => {
     const tx = await feed.finishMatch(txId);
-    if (!tx) return;
+    if (!tx) return false;
     dismissToast(matchToastId(txId));
     showToast({
       status: "success",
@@ -257,17 +282,19 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       description: `${tx.cleanMerchant} linked to ${tx.qboEntryId} and moved to Categorized.`,
     });
     closeDrawer();
+    return true;
   };
 
   const handleRecheckQboStatus = async (txId: string) => {
     const tx = await feed.recheck(txId);
-    if (!tx) return;
+    if (!tx) return false;
     showToast({
       status: "success",
       title: "QBO clearance confirmed",
       description: `${tx.qboEntryId} is verified in QBO Categorized (no duplicate posted).`,
     });
     closeDrawer();
+    return true;
   };
 
   const handleUndoSync = async (txId: string, overwriteSyncToken?: string) => {
@@ -336,11 +363,14 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
   const handleResetDemo = async () => {
     if (!(await feed.reset())) return;
     go(DEFAULT_PLACE);
-    setLastRow(null);
-    setLastChat(null);
+    setOpenRow(null);
+    setLastTxId(null);
+    setChatId(null);
+    setChatOpen(false);
     setOpenedTopic(null);
-    forgetDrafts();
-    forgetScroll();
+    setLogOpen(false);
+    setTableTab("all");
+    setTableSearch("");
     setDemoRun((run) => run + 1);
     showToast({
       status: "info",
@@ -473,9 +503,10 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
       >
         {/* Top Bar */}
         <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-background/90 backdrop-blur-md">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 xl:flex-nowrap">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:flex-nowrap">
             {/* Left: Brand + Scoped Client Switcher (No "All Clients" filter on Kanban) */}
-            {/* Nothing in the header is sized by its text, so changing clients moves nothing. */}
+            {/* Every control is 32px tall with the same corners, and none is sized by the client's
+                data, so changing clients moves nothing. */}
             <div className="flex w-full flex-wrap items-center gap-3 sm:flex-nowrap lg:w-auto lg:max-w-[616px] lg:min-w-0 lg:flex-1">
               <div className="flex shrink-0 items-center gap-2.5">
                 <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground shadow-xs">
@@ -490,8 +521,8 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
                       Bank Feed
                     </span>
                   </div>
-                  <p className="w-[208px] truncate text-[11px] text-muted-foreground">
-                    {activeClient?.modeLabel ?? <SkeletonText className="shimmer w-40" />}
+                  <p className="text-[11px] whitespace-nowrap text-muted-foreground">
+                    Every bank line, accounted for.
                   </p>
                 </div>
               </div>
@@ -522,52 +553,39 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
               </button>
             </div>
 
-            {/* Center: Kanban vs Table Dual-Mode Tabs */}
-            <Tabs
-              value={viewMode}
-              onValueChange={(v) => go({ view: v as ViewMode })}
-              variant="segment"
-              className="shrink-0 lg:order-last lg:w-full xl:order-none xl:w-auto"
-            >
-              <TabsList>
-                <TabsTrigger value="kanban" icon={<Kanban className="size-3.5" />}>
-                  Exception Kanban
-                </TabsTrigger>
-                <TabsTrigger value="table" icon={<Table2 className="size-3.5" />}>
-                  Feed Table <CountSlot value={accountFilteredTxs.length} loading={isLoading} />
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-
-            {/* Right: Sync Gaps Pill + Client Reply Pill + Demo Simulator + QBO Sync Log */}
-            <div className="relative flex shrink-0 items-center gap-2">
-              {/* Keeps its place once every fault is fixed. */}
-              <div className="h-8 w-[136px]">
-                {clientsQuery.isPending && (
-                  <SkeletonBlock className="shimmer size-full rounded-full" />
-                )}
-                {syncFaultClientIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const curIdx = syncFaultClientIds.indexOf(activeClientId);
-                      const nextClientId =
-                        syncFaultClientIds[(curIdx + 1) % syncFaultClientIds.length];
-                      handleSelectClient(nextClientId);
-                    }}
-                    className="flex size-full press items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 tabular-nums hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+            {/* Right: view switch + sync log */}
+            <div className="flex min-w-0 items-center gap-2">
+              <Tabs
+                value={viewMode}
+                onValueChange={(v) => go({ view: v as ViewMode })}
+                variant="segment"
+                className="min-w-0"
+              >
+                <TabsList className="rounded-lg text-muted-foreground">
+                  <TabsTrigger
+                    value="kanban"
+                    icon={<Kanban className="size-3.5" />}
+                    className="h-7 rounded-md px-2.5 py-0 text-xs"
+                    indicatorClassName="rounded-md!"
                   >
-                    <AlertTriangle className="size-3.5" />
-                    Sync Faults: {syncFaultClientIds.length}
-                  </button>
-                )}
-              </div>
+                    Exception Kanban
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="table"
+                    icon={<Table2 className="size-3.5" />}
+                    className="h-7 rounded-md px-2.5 py-0 text-xs"
+                    indicatorClassName="rounded-md!"
+                  >
+                    Feed Table <CountSlot value={accountFilteredTxs.length} loading={isLoading} />
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
 
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => go({ log: true })}
-                className="h-8 w-[130px] rounded-lg"
+                onClick={() => setLogOpen(true)}
+                className="h-8 w-[130px] shrink-0 rounded-lg"
               >
                 <Database className="size-3.5" />
                 QBO Sync Log
@@ -577,80 +595,89 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         </header>
 
         {/* Main Content */}
-        <ScrollViewContext value={scrollView}>
-          <main
-            className={cn(
-              "mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-6",
-              viewMode === "table" && "min-h-0 flex-1",
-            )}
-          >
-            {loadFailure ? (
-              <FeedError
-                failure={loadFailure}
-                onRetry={() => void queryClient.invalidateQueries()}
-                onReset={() => void handleResetDemo()}
-              />
-            ) : (
-              <>
-                <div className="shrink-0">
-                  {isLoading ? (
-                    <AccountStripSkeleton stats={activeClient?.stats} />
-                  ) : (
-                    <AccountStrip
-                      key={`${activeClientId}:${demoRun}`}
-                      accounts={feed.accounts}
-                      selectedAccountId={selectedAccountId}
-                      onSelectAccount={(account) => go({ account })}
-                      onRetryAccountPull={handleRetryAccountPull}
-                    />
-                  )}
-                </div>
-
-                {viewMode === "kanban" ? (
-                  isLoading ? (
-                    <KanbanSkeleton stats={activeClient?.stats} />
-                  ) : (
-                    <KanbanBoard
-                      clientName={activeClient.name}
-                      accounts={feed.accounts}
-                      selectedAccountId={selectedAccountId}
-                      transactions={accountFilteredTxs}
-                      selectedTxId={selectedTxId}
-                      batchSyncState={batchSyncState}
-                      onOpenTxDrawer={handleOpenTxDrawer}
-                      onRetryAccountPull={handleRetryAccountPull}
-                      onApproveBatch={(ids) => void handleApprove(ids, true)}
-                      onApproveSingle={(id) => void handleApprove([id])}
-                      onFinishMatchingQbo={(id) => void handleFinishMatchingQbo(id)}
-                      onRecheckQboStatus={(id) => void handleRecheckQboStatus(id)}
-                      onAskClient={handleAskClient}
-                      onUndoSync={(id) => void handleUndoSync(id)}
-                      onSwitchToTable={() => go({ view: "table" })}
-                    />
-                  )
+        <main
+          className={cn(
+            "mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-6",
+            viewMode === "table" && "min-h-0 flex-1",
+          )}
+        >
+          {loadFailure ? (
+            <FeedError
+              failure={loadFailure}
+              onRetry={() => void queryClient.invalidateQueries()}
+              onReset={() => void handleResetDemo()}
+            />
+          ) : (
+            <>
+              <div className="shrink-0">
+                {isLoading ? (
+                  <AccountStripSkeleton stats={activeClient?.stats} />
                 ) : (
-                  <FeedTable
-                    loading={isLoading}
-                    tab={place.tab}
-                    onTabChange={(tab) => go({ tab })}
-                    query={place.q}
-                    onQueryChange={(q) => go({ q })}
+                  <AccountStrip
+                    key={`${activeClientId}:${demoRun}`}
+                    accounts={feed.accounts}
+                    selectedAccountId={selectedAccountId}
+                    onSelectAccount={(account) => go({ account })}
+                    onRetryAccountPull={handleRetryAccountPull}
+                  />
+                )}
+              </div>
+
+              {viewMode === "kanban" ? (
+                isLoading ? (
+                  <KanbanSkeleton stats={activeClient?.stats} />
+                ) : (
+                  <KanbanBoard
+                    // A question left open must not be answered for another client.
+                    key={`${activeClientId}:${demoRun}`}
+                    clientName={activeClient.name}
                     accounts={feed.accounts}
                     selectedAccountId={selectedAccountId}
                     transactions={accountFilteredTxs}
                     selectedTxId={selectedTxId}
                     batchSyncState={batchSyncState}
                     onOpenTxDrawer={handleOpenTxDrawer}
-                    onRetryAccountPull={handleRetryAccountPull}
-                    onToggleBulk={(id, checked) => feed.tick([id], checked)}
-                    onToggleSelectAllReady={feed.tick}
-                    onApproveBatch={(ids) => void handleApprove(ids, true)}
+                    onRetryAccountPull={(id) =>
+                      // A failure has already been shown as a toast.
+                      handleRetryAccountPull(id).then(
+                        () => true,
+                        () => false,
+                      )
+                    }
+                    onApproveBatch={(ids) => handleApprove(ids, true)}
+                    onApproveSingle={(id) => handleApprove([id])}
+                    onFinishMatchingQbo={handleFinishMatchingQbo}
+                    onRecheckQboStatus={handleRecheckQboStatus}
+                    onAskClient={handleAskClient}
+                    onUndoSync={(id) => void handleUndoSync(id)}
+                    onSwitchToTable={() => go({ view: "table" })}
                   />
-                )}
-              </>
-            )}
-          </main>
-        </ScrollViewContext>
+                )
+              ) : (
+                <FeedTable
+                  key={tableRun}
+                  loading={isLoading}
+                  tab={tableTab}
+                  onTabChange={setTableTab}
+                  query={tableSearch}
+                  onQueryChange={setTableSearch}
+                  accounts={feed.accounts}
+                  selectedAccountId={selectedAccountId}
+                  transactions={accountFilteredTxs}
+                  selectedTxId={selectedTxId}
+                  newRowIds={feed.newRowIds}
+                  justArrivedRowIds={feed.justArrivedRowIds}
+                  batchSyncState={batchSyncState}
+                  onOpenTxDrawer={handleOpenTxDrawer}
+                  onRetryAccountPull={handleRetryAccountPull}
+                  onToggleBulk={(id, checked) => feed.tick([id], checked)}
+                  onToggleSelectAllReady={feed.tick}
+                  onApproveBatch={(ids) => void handleApprove(ids, true)}
+                />
+              )}
+            </>
+          )}
+        </main>
 
         {/* Slide-Over Inspector Drawer (shared by Kanban & Table) */}
         <InspectorDrawer
@@ -660,6 +687,17 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
           open={drawerOpen}
           onOpenChange={(open) => !open && closeDrawer()}
           onEdit={feed.edit}
+          routineCluster={activeRoutineCluster}
+          onSelectClusterRow={handleOpenTxDrawer}
+          onApplyToCluster={(ids, patch, label) => {
+            feed.editMany(ids, patch);
+            showToast({
+              status: "success",
+              title: `Updated ${ids.length + 1} ${label} rows`,
+              description: `Applied category "${patch.proposedCategory ?? ""}" across the cluster.`,
+            });
+          }}
+          onApproveCluster={(ids) => void handleApprove(ids)}
           onAskClient={handleAskClient}
           onProvidePayrollReport={(id) => void handleProvidePayrollReport(id)}
           onApproveSingle={(id) => void handleApprove([id])}
@@ -670,8 +708,12 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
 
         {/* Optional QBO Sync Log & Mirror Drawer */}
         <SyncLogDrawer
-          open={place.log}
-          onOpenChange={(log) => go({ log })}
+          open={logOpen}
+          onOpenChange={setLogOpen}
+          onOpenTxDrawer={(txId) => {
+            setLogOpen(false);
+            handleOpenTxDrawer(txId);
+          }}
           clientName={activeClient?.name ?? ""}
           accounts={feed.accounts}
           transactions={feed.rows}
@@ -696,12 +738,12 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
         <Messenger
           key={demoRun}
           activeClientId={activeClientId}
-          open={place.chat !== null}
-          chatId={chatId === "inbox" ? null : chatId}
+          open={chatOpen}
+          chatId={chatId}
           fallbackTopic={chatTopic}
           feedLoading={isLoading}
-          onOpenChange={(open) => go({ chat: open ? chatId : null })}
-          onChatChange={(id) => go({ chat: id ?? "inbox" })}
+          onOpenChange={setChatOpen}
+          onChatChange={setChatId}
           onNotify={handleIncomingMessage}
           onReview={handleOpenRow}
         />
@@ -712,13 +754,13 @@ export function BankFeedWorkspace({ initialPlace }: { initialPlace: Place }) {
           onDismiss={dismissToast}
           onPause={pause}
           onResume={resume}
-          position="top-left"
+          position="top-center"
           sound
           placement="fixed"
           maxVisible={4}
           className={cn(
             "bottom-20 sm:right-6",
-            place.chat !== null && "lg:right-[432px] lg:bottom-6",
+            chatOpen && "lg:right-[432px] lg:bottom-6",
             drawerOpen && "lg:right-[584px] lg:bottom-6",
           )}
         />

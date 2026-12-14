@@ -2,12 +2,15 @@
 
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   GitMerge,
+  Layers,
   Link2,
   MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
-  Search,
   ShieldCheck,
   Sparkles,
   Split,
@@ -15,7 +18,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
 import { StatefulButton, type ButtonState } from "@/components/motion/button/stateful";
@@ -23,6 +26,7 @@ import { Checkbox } from "@/components/motion/checkbox";
 import { Drawer } from "@/components/motion/drawer";
 import { Input } from "@/components/motion/input";
 import { NumberTicker } from "@/components/motion/number-ticker";
+import { RadioGroup, RadioGroupItem } from "@/components/motion/radio";
 import {
   Select,
   SelectContent,
@@ -30,9 +34,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/motion/select";
-import type { Account, SplitLine } from "@/lib/api";
+import type { Account, SplitLine, UpdateTransactionRequest } from "@/lib/api";
 import { parseContact } from "@/components/messenger/conversation";
 import { CATEGORIES } from "@/lib/bank-feed/constants";
+import type { RoutineCluster } from "@/lib/bank-feed/routine-clusters";
 import { cn } from "@/lib/utils";
 import { formatMoney, formatSignedMoney } from "./format";
 import { RelativeTime } from "./relative-time";
@@ -47,6 +52,10 @@ interface InspectorDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit: EditRow;
+  routineCluster?: { cluster: RoutineCluster; index: number } | null;
+  onSelectClusterRow?: (txId: string) => void;
+  onApplyToCluster?: (ids: string[], patch: UpdateTransactionRequest, merchant: string) => void;
+  onApproveCluster?: (ids: string[]) => void;
   onAskClient: (txId: string) => void;
   onProvidePayrollReport: (txId: string) => void;
   onApproveSingle: (txId: string) => void;
@@ -91,6 +100,10 @@ function InspectorDrawerBody({
   clientContactName,
   onOpenChange,
   onEdit,
+  routineCluster,
+  onSelectClusterRow,
+  onApplyToCluster,
+  onApproveCluster,
   onAskClient,
   onProvidePayrollReport,
   onApproveSingle,
@@ -99,7 +112,7 @@ function InspectorDrawerBody({
   undoActions,
 }: Omit<InspectorDrawerProps, "tx" | "open"> & { tx: FeedRow }) {
   const [showMoreFields, setShowMoreFields] = useState(false);
-  const [matchSearch, setMatchSearch] = useState("");
+  const matchHeadingId = useId();
   const [openSplitSelectId, setOpenSplitSelectId] = useState<string | null>(null);
 
   const targetAbsAmount = Math.abs(tx.amount);
@@ -179,15 +192,22 @@ function InspectorDrawerBody({
                 {account.name} {account.mask}
               </span>
             )}
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 text-[11px]">
+            <p className="min-w-0 truncate font-mono text-muted-foreground">
+              {tx.date} · {tx.bankDescription}
+            </p>
+            {/* On this line, where it can't wrap the title and push the form down. */}
             {tx.userEdited && (
-              <AnimatedBadge status="success" size="sm">
-                Local Edit Safe
-              </AnimatedBadge>
+              <span
+                title="Your changes are kept when this account syncs again"
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-primary"
+              >
+                <Pencil className="size-2.5" />
+                Edited
+              </span>
             )}
           </div>
-          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-            {tx.date} · {tx.bankDescription}
-          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-3">
@@ -217,18 +237,74 @@ function InspectorDrawerBody({
         // What is being posted must not change underneath it.
         inert={tx.readiness === "syncing_to_qbo"}
       >
+        {/* Routine Merchant Cluster Stepper */}
+        {routineCluster && routineCluster.cluster.rows.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/70 px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Layers className="size-3.5 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate text-xs font-semibold text-foreground">
+                    {routineCluster.cluster.merchant} · {routineCluster.cluster.rows.length} routine
+                  </span>
+                  {routineCluster.cluster.outlierIds.has(tx.id) && (
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                      Amount outlier
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  ${formatMoney(routineCluster.cluster.totalAmount)} total across cluster
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="px-1 text-[11px] font-medium text-muted-foreground tabular-nums">
+                {routineCluster.index + 1} of {routineCluster.cluster.rows.length}
+              </span>
+              <button
+                type="button"
+                aria-label="Previous charge in cluster"
+                disabled={routineCluster.index <= 0}
+                onClick={() => {
+                  const prevRow = routineCluster.cluster.rows[routineCluster.index - 1];
+                  if (prevRow) onSelectClusterRow?.(prevRow.id);
+                }}
+                className="flex size-7 press items-center justify-center rounded-md border border-border bg-background text-foreground transition-colors hover:bg-card disabled:opacity-35"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next charge in cluster"
+                disabled={routineCluster.index >= routineCluster.cluster.rows.length - 1}
+                onClick={() => {
+                  const nextRow = routineCluster.cluster.rows[routineCluster.index + 1];
+                  if (nextRow) onSelectClusterRow?.(nextRow.id);
+                }}
+                className="flex size-7 press items-center justify-center rounded-md border border-border bg-background text-foreground transition-colors hover:bg-card disabled:opacity-35"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* AI Reasoning Callout */}
-        <div className="rounded-xl border border-border bg-card/60 p-3.5">
+        <div className="rounded-xl border border-primary/25 bg-gradient-to-br from-primary/[0.16] via-info/[0.07] to-background p-4 shadow-[0_6px_20px_-10px] shadow-primary/35">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
-              <Sparkles className="size-3.5 text-primary" />
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
+              <span className="flex size-6 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Sparkles className="size-3.5" />
+              </span>
               Why Aqqrue proposed this
             </span>
-            <span className="text-[11px] font-medium text-muted-foreground">
+            <span className="text-[11px] font-medium text-foreground/70 tabular-nums">
               {tx.aiConfidence}% AI confidence
             </span>
           </div>
-          <p className="mt-1.5 min-h-[2lh] text-xs leading-relaxed text-muted-foreground">
+          <p className="mt-2.5 min-h-[2lh] text-sm leading-relaxed text-pretty text-foreground">
             {tx.aiExplanation}
           </p>
         </div>
@@ -454,6 +530,36 @@ function InspectorDrawerBody({
                       </div>
                     </div>
                   )}
+
+                  {routineCluster && routineCluster.cluster.rows.length > 1 && onApplyToCluster && (
+                    <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                      <span className="text-[11px] text-muted-foreground">
+                        Apply these fields across all {routineCluster.cluster.rows.length}{" "}
+                        {routineCluster.cluster.merchant} rows
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          onApplyToCluster(
+                            routineCluster.cluster.rows
+                              .map((r) => r.id)
+                              .filter((id) => id !== tx.id),
+                            {
+                              proposedCategory: tx.proposedCategory,
+                              vendorName: tx.vendorName,
+                              memo: tx.memo,
+                              rememberRule: tx.rememberRule,
+                            },
+                            routineCluster.cluster.merchant,
+                          )
+                        }
+                        className="h-7 shrink-0 rounded-md px-2.5 text-[11px]"
+                      >
+                        Apply to all {routineCluster.cluster.rows.length}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -461,7 +567,7 @@ function InspectorDrawerBody({
               {tx.proposedAction === "match" && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">
+                    <span id={matchHeadingId} className="text-xs font-semibold text-foreground">
                       Existing Open Entries in QuickBooks
                     </span>
                     <span className="text-[11px] text-muted-foreground">
@@ -469,52 +575,45 @@ function InspectorDrawerBody({
                     </span>
                   </div>
 
-                  {tx.matchCandidates.map((cand) => {
-                    const picked = tx.selectedMatchId === cand.id;
-                    return (
-                      <button
-                        key={cand.id}
-                        type="button"
-                        onClick={() => onEdit(tx.id, { selectedMatchId: cand.id })}
-                        className={cn(
-                          "flex w-full flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors duration-150",
-                          picked
-                            ? "border-primary bg-primary/[0.06] ring-1 ring-primary/30"
-                            : "border-border bg-background hover:bg-card/70",
-                        )}
-                      >
-                        <div className="flex w-full items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-foreground">
-                            {picked ? "● " : "○ "}
-                            {cand.qboRef} · {cand.vendor}
-                          </span>
-                          <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-foreground">
-                            {cand.matchScore}% match
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground">
-                          {cand.date} · ${formatMoney(cand.amount)} · &ldquo;{cand.memo}&rdquo;
-                        </p>
-                        <p className="text-[10px] text-muted-foreground">
-                          {cand.reasons.join(" · ")}
-                        </p>
-                      </button>
-                    );
-                  })}
-
-                  <Input
-                    type="text"
-                    value={matchSearch}
-                    onChange={setMatchSearch}
-                    placeholder="Search QBO for another Bill Payment or Transfer..."
-                    aria-label="Search QuickBooks entries"
-                    leftIcon={<Search className="size-3.5" />}
-                    classNames={{
-                      field: "h-8 rounded-lg bg-background",
-                      input: "pl-8 text-xs",
-                      leftIcon: "left-2.5",
-                    }}
-                  />
+                  {hasMatchCandidates && (
+                    <RadioGroup
+                      aria-labelledby={matchHeadingId}
+                      value={tx.selectedMatchId ?? ""}
+                      onValueChange={(id) => {
+                        if (id !== tx.selectedMatchId) onEdit(tx.id, { selectedMatchId: id });
+                      }}
+                      className="gap-2.5"
+                    >
+                      {tx.matchCandidates.map((cand) => (
+                        <RadioGroupItem
+                          key={cand.id}
+                          value={cand.id}
+                          // The whole card is the radio's label, so a click anywhere picks it.
+                          className="flex w-full rounded-xl border border-border bg-background p-3 transition-[scale,background-color,border-color,box-shadow] duration-150 ease-(--ease-out) not-has-data-[state=checked]:hover:border-border-strong not-has-data-[state=checked]:hover:bg-card/70 active:scale-[0.99] has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/[0.06] has-data-[state=checked]:ring-1 has-data-[state=checked]:ring-primary/30 motion-reduce:active:scale-100"
+                          label={
+                            <span className="flex items-center justify-between gap-2 text-xs font-semibold">
+                              <span className="min-w-0">
+                                {cand.qboRef} · {cand.vendor}
+                              </span>
+                              <span className="shrink-0 rounded-full bg-muted px-2 text-[10px] tabular-nums">
+                                {cand.matchScore}% match
+                              </span>
+                            </span>
+                          }
+                          description={
+                            <span className="mt-1 flex flex-col gap-1 text-[11px]">
+                              <span className="tabular-nums">
+                                {cand.date} · ${formatMoney(cand.amount)} · &ldquo;{cand.memo}
+                                &rdquo;
+                              </span>
+                              {/* Often the only difference between two candidates. */}
+                              <span className="text-foreground">{cand.reasons.join(" · ")}</span>
+                            </span>
+                          }
+                        />
+                      ))}
+                    </RadioGroup>
+                  )}
                 </div>
               )}
 
@@ -751,7 +850,22 @@ function InspectorDrawerBody({
               </div>
             </div>
 
-            <div className="mt-3 flex justify-end">
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              {routineCluster &&
+                routineCluster.cluster.rows.length > 1 &&
+                tx.proposedAction === "categorize" &&
+                onApproveCluster && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={approveButtonState !== "idle"}
+                    onClick={() => onApproveCluster(routineCluster.cluster.rows.map((r) => r.id))}
+                    className="w-full rounded-lg sm:w-auto"
+                  >
+                    Approve All {routineCluster.cluster.rows.length} ($
+                    {formatMoney(routineCluster.cluster.totalAmount)})
+                  </Button>
+                )}
               <StatefulButton
                 state={approveButtonState}
                 disabled={!canApproveNow && approveButtonState === "idle"}

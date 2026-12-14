@@ -5,7 +5,6 @@ import { useState } from "react";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { Button } from "@/components/motion/button/base";
 import { StatefulButton } from "@/components/motion/button/stateful";
-import { HoldActionButton } from "@/components/motion/hold-action-button";
 import { Input } from "@/components/motion/input";
 import {
   Select,
@@ -17,6 +16,7 @@ import {
 import type { CorrectionRequest, Transaction } from "@/lib/api";
 import { CATEGORIES } from "@/lib/bank-feed/constants";
 import { formatMoney } from "./format";
+import { HoldButton } from "./HoldButton";
 import { RelativeTime } from "./relative-time";
 import type { FeedRow } from "./types";
 
@@ -126,21 +126,10 @@ function HoldToUndo({ tx, label, onHold }: { tx: FeedRow; label: string; onHold:
           Checking QBO...
         </AnimatedBadge>
       ) : (
-        <HoldActionButton
-          type="horizontal"
-          holdDuration={1100}
-          labelClassName="text-xs tracking-normal"
-          holdingLabel="Keep holding..."
-          completeLabel="Checking..."
-          onHoldComplete={onHold}
-          className="h-9 w-full min-w-0 rounded-lg border border-rose-300 bg-rose-50 px-3.5 text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
-          fillClassName="-left-6 bg-rose-600/20 [&_svg]:text-rose-600/20"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Undo2 className="size-3.5" />
-            {label}
-          </span>
-        </HoldActionButton>
+        <HoldButton onHold={onHold} className="h-9 w-full text-xs">
+          <Undo2 className="size-3.5" />
+          {label}
+        </HoldButton>
       )}
     </div>
   );

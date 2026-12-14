@@ -427,9 +427,7 @@ export function AccountStrip({
                             <span className="flex min-w-0 items-center gap-1 text-[11px] text-amber-800 dark:text-amber-300">
                               <AlertTriangle className="size-3 shrink-0" />
                               <span className="truncate">
-                                {isSelected
-                                  ? "Filtering feed & Kanban"
-                                  : (acc.faultReason ?? "Sync pull stopped early")}
+                                {acc.faultReason ?? "Sync pull stopped early"}
                               </span>
                             </span>
                             <div className="pointer-events-auto relative z-10 shrink-0">
@@ -447,9 +445,7 @@ export function AccountStrip({
                         ) : (
                           <>
                             <span className="text-[11px] text-muted-foreground">
-                              {isSelected
-                                ? "Showing rows for this account"
-                                : "Click card to filter"}
+                              Last checked <RelativeTime value={acc.lastCheckedAt} />
                             </span>
                             {isSelected && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-primary/20 to-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-primary">

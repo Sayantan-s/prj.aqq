@@ -135,8 +135,11 @@ export function ListboxPanel({
         {
           left,
           top:
-            actualSide === "bottom" && layout ? layout.trigger.top + layout.trigger.height : undefined,
-          bottom: actualSide === "top" && layout ? window.innerHeight - layout.trigger.top : undefined,
+            actualSide === "bottom" && layout
+              ? layout.trigger.top + layout.trigger.height
+              : undefined,
+          bottom:
+            actualSide === "top" && layout ? window.innerHeight - layout.trigger.top : undefined,
           minWidth: triggerWidth,
           pointerEvents: open ? "auto" : "none",
           transformOrigin: actualSide === "bottom" ? "top" : "bottom",
@@ -146,11 +149,16 @@ export function ListboxPanel({
         } as CSSProperties
       }
       className={cn(
-        "fixed z-[9999] w-(--listbox-trigger-width) overflow-hidden rounded-2xl border border-border bg-background text-popover-foreground outline-none will-change-[clip-path,transform]",
+        "fixed z-[9999] w-(--listbox-trigger-width) overflow-hidden rounded-2xl border border-border bg-background text-popover-foreground will-change-[clip-path,transform] outline-none",
         className,
       )}
     >
-      <motion.div ref={measureRef} initial={false} animate={{ opacity: open ? 1 : 0 }} transition={transition}>
+      <motion.div
+        ref={measureRef}
+        initial={false}
+        animate={{ opacity: open ? 1 : 0 }}
+        transition={transition}
+      >
         {children}
       </motion.div>
     </motion.div>,

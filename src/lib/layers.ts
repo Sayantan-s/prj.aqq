@@ -40,9 +40,7 @@ export function openLayer(layer: Layer) {
 /** Whether this Escape is `layer`'s to answer: it was innermost when the key went down. */
 export function ownsEscape(layer: Layer, event: KeyboardEvent) {
   if (event.defaultPrevented) return false;
-  const owner = escapeOwners.has(event)
-    ? escapeOwners.get(event)
-    : innermostEscapeLayer();
+  const owner = escapeOwners.has(event) ? escapeOwners.get(event) : innermostEscapeLayer();
   return owner === layer;
 }
 

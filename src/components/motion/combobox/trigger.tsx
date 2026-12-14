@@ -51,32 +51,24 @@ export function ComboboxTrigger({ children, className }: ComboboxTriggerProps) {
 export interface ComboboxValueProps {
   /** Shown while nothing is selected. Default: "Select an option" */
   placeholder?: ReactNode;
-  children?:
-    | ReactNode
-    | ((value: string | undefined, label: string | undefined) => ReactNode);
+  children?: ReactNode | ((value: string | undefined, label: string | undefined) => ReactNode);
   /** Classes merged onto the value text. */
   className?: string;
 }
 
-export function ComboboxValue({
-  placeholder,
-  children,
-  className,
-}: ComboboxValueProps) {
+export function ComboboxValue({ placeholder, children, className }: ComboboxValueProps) {
   const context = useComboboxContext("ComboboxValue");
   const label = context.labelFor(context.value);
   const content =
     typeof children === "function"
       ? children(context.value, label)
-      : children ?? label ?? placeholder ?? context.t("valuePlaceholder");
+      : (children ?? label ?? placeholder ?? context.t("valuePlaceholder"));
 
   return (
     <span
       className={cn(
         "block truncate",
-        context.value === undefined
-          ? "text-muted-foreground"
-          : "text-foreground",
+        context.value === undefined ? "text-muted-foreground" : "text-foreground",
         className,
       )}
     >
@@ -85,11 +77,10 @@ export function ComboboxValue({
   );
 }
 
-export interface ComboboxInputProps
-  extends Omit<
-    InputHTMLAttributes<HTMLInputElement>,
-    "defaultValue" | "value"
-  > {
+export interface ComboboxInputProps extends Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  "defaultValue" | "value"
+> {
   /** Ref to the underlying input element. */
   ref?: Ref<HTMLInputElement>;
   /** Classes merged onto the wrapper around the search icon and input. */
@@ -149,12 +140,7 @@ export function ComboboxInput({
   };
 
   return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-1 items-center gap-2",
-        wrapperClassName,
-      )}
-    >
+    <div className={cn("flex min-w-0 flex-1 items-center gap-2", wrapperClassName)}>
       <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <input
         {...props}
@@ -165,9 +151,7 @@ export function ComboboxInput({
         aria-autocomplete="list"
         aria-expanded={context.open}
         aria-controls={context.listId}
-        aria-activedescendant={
-          context.open ? context.activeItemId : undefined
-        }
+        aria-activedescendant={context.open ? context.activeItemId : undefined}
         autoComplete="off"
         disabled={context.disabled}
         value={context.open ? context.query : (selectedLabel ?? "")}

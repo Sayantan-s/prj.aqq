@@ -62,8 +62,11 @@ export interface TooltipProviderProps extends Partial<TooltipTiming> {
 /** Shared timing for every tooltip inside it. Optional: tooltips work without one. */
 export function TooltipProvider({ children, ...timing }: TooltipProviderProps) {
   const parent = useContext(TimingContext);
-  const { delay = parent.delay, closeDelay = parent.closeDelay, skipDelay = parent.skipDelay } =
-    timing;
+  const {
+    delay = parent.delay,
+    closeDelay = parent.closeDelay,
+    skipDelay = parent.skipDelay,
+  } = timing;
   const value = useMemo(() => ({ delay, closeDelay, skipDelay }), [delay, closeDelay, skipDelay]);
   return <TimingContext.Provider value={value}>{children}</TimingContext.Provider>;
 }
@@ -236,7 +239,8 @@ function TooltipRoot({
         latest.current.disabled ||
         latest.current.empty ||
         anchorObject.current?.closest("[inert]")
-      ) return;
+      )
+        return;
       // The label being replaced leaves at once, so two never show together.
       if (current && current !== self.current) current.close();
       current = self.current;
@@ -305,7 +309,8 @@ function TooltipRoot({
       latest.current.disabled ||
       latest.current.empty ||
       anchorObject.current?.closest("[inert]")
-    ) return;
+    )
+      return;
     // Warm: another label is still showing (the pointer is crossing to this
     // one), or one closed a moment ago. Either way, skip the delay and the fade.
     const warm =
@@ -584,9 +589,7 @@ export function TooltipTrigger({ asChild = false, children, ref, ...props }: Too
 
   const aria = asLabel
     ? {
-        "aria-labelledby": empty
-          ? (childProps["aria-labelledby"] as string | undefined)
-          : labelId,
+        "aria-labelledby": empty ? (childProps["aria-labelledby"] as string | undefined) : labelId,
       }
     : {
         "aria-describedby": mergeIds(
@@ -701,7 +704,7 @@ export function TooltipContent({
                 onPointerLeave={onContentLeave}
                 style={{ pointerEvents: isPresent && !followCursor ? "auto" : "none" }}
                 className={cn(
-                  "max-w-[min(20rem,calc(100vw-16px))] whitespace-normal break-words",
+                  "max-w-[min(20rem,calc(100vw-16px))] break-words whitespace-normal",
                   arrow && "relative",
                   className,
                 )}
@@ -723,8 +726,7 @@ export function TooltipContent({
 /* -------------------------------------------------------------------------- */
 
 export interface TooltipProps
-  extends TooltipRootProps,
-    Omit<TooltipContentProps, "children" | "className"> {
+  extends TooltipRootProps, Omit<TooltipContentProps, "children" | "className"> {
   /**
    * Shorthand: the tooltip's content. With it, `children` is the trigger
    * element; without it, compose `TooltipTrigger` and `TooltipContent`.
@@ -736,17 +738,8 @@ export interface TooltipProps
 
 export function Tooltip(props: TooltipProps) {
   if (!("content" in props)) return <TooltipRoot {...props} />;
-  const {
-    content,
-    children,
-    side,
-    align,
-    sideOffset,
-    arrow,
-    anchorPoint,
-    className,
-    ...root
-  } = props;
+  const { content, children, side, align, sideOffset, arrow, anchorPoint, className, ...root } =
+    props;
   if (!root.anchorRef && !isValidElement(children)) return children ?? null;
   return (
     <TooltipRoot {...root} initialEmpty={isEmpty(content)}>

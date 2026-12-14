@@ -29,8 +29,10 @@ export type RefreshButtonMessages = typeof refreshButtonMessages;
 
 type Phase = "idle" | "refreshing" | "settling" | "updated";
 
-export interface RefreshButtonProps
-  extends Omit<HTMLMotionProps<"button">, "children" | "onChange"> {
+export interface RefreshButtonProps extends Omit<
+  HTMLMotionProps<"button">,
+  "children" | "onChange"
+> {
   /** Runs the refresh. Return a promise to keep spinning until it settles. */
   onRefresh?: () => unknown;
   /** Override any built-in string, e.g. for translation. */
@@ -154,7 +156,7 @@ export function RefreshButton({
       }}
       className={cn(
         "inline-flex h-9 items-center rounded-full border pr-2.5 pl-3 text-sm font-medium transition-colors duration-200",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+        "focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
         "disabled:pointer-events-none disabled:opacity-50",
         phase === "idle" && "border-border text-foreground hover:bg-muted/60",
         phase === "updated" && "border-primary/30 bg-primary/10 text-primary",
@@ -178,7 +180,11 @@ export function RefreshButton({
               className="absolute inset-0 size-4"
               initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={reduce ? { opacity: 0, transition: EXIT } : { opacity: 0, scale: 0.6, transition: EXIT }}
+              exit={
+                reduce
+                  ? { opacity: 0, transition: EXIT }
+                  : { opacity: 0, scale: 0.6, transition: EXIT }
+              }
               transition={reduce ? FADE : { scale: SPRING_PRESS, opacity: FADE }}
             >
               <motion.path
@@ -202,14 +208,20 @@ export function RefreshButton({
               style={{ rotate }}
               initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={reduce ? { opacity: 0, transition: EXIT } : { opacity: 0, scale: 0.6, transition: EXIT }}
+              exit={
+                reduce
+                  ? { opacity: 0, transition: EXIT }
+                  : { opacity: 0, scale: 0.6, transition: EXIT }
+              }
               transition={reduce ? FADE : { scale: SPRING_PRESS, opacity: FADE }}
             >
               <motion.path
                 d="M21 12a9 9 0 1 1-2.64-6.36L21 8"
                 initial={false}
                 animate={working ? { pathLength: [0.9, 0.3, 0.9] } : { pathLength: 1 }}
-                transition={working ? { ...BREATHE, delay: WIND.duration } : { duration: 0.3, ease: EASE_OUT }}
+                transition={
+                  working ? { ...BREATHE, delay: WIND.duration } : { duration: 0.3, ease: EASE_OUT }
+                }
               />
               {/* The arrowhead tucks away while it spins and clicks back in at the end. */}
               <motion.path

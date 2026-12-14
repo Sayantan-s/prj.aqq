@@ -43,6 +43,7 @@ export const clientSummarySchema = z
       incompleteAccountCount: count,
       matchChoiceCount: count,
       qboFaultCount: count,
+      clearedCount: count,
       needsInputCount: count.describe("Waiting on the client, or still to be asked"),
       waitingCount: count.describe("The part of needsInputCount already asked"),
       unreadReplyCount: count,
