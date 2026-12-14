@@ -1,5 +1,5 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { resetDemo } from "@/server/bank-feed/demo";
 import { handleApi } from "@/server/http";
 
-export const POST = handleApi(operations.resetDemo, () => service.resetDemo());
+export const POST = handleApi(operations.resetDemo, () => resetDemo());

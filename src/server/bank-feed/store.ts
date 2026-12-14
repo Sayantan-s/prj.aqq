@@ -3,7 +3,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ApiException } from "../errors";
-import { buildSeed, type DemoState, SCHEMA_VERSION } from "./seed";
+import { buildSeed } from "./seed/build-seed";
+import { type DemoState, SCHEMA_VERSION } from "./state";
 
 export interface BankFeedStore {
   read(): Promise<DemoState>;

@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { attachPayrollReport } from "@/server/bank-feed/review";
 import { handleApi } from "@/server/http";
 
 export const POST = handleApi(operations.attachPayrollReport, ({ params }) =>
-  service.attachPayrollReport(params.transactionId),
+  attachPayrollReport(params.transactionId),
 );

@@ -1,4 +1,4 @@
-import { Category } from "@/lib/bank-feed/enums";
+import { Category, MessageSender } from "@/lib/bank-feed/enums";
 
 /** Simulated QuickBooks response times, in milliseconds. */
 export const LATENCY_MS = { pull: 2000, approve: 1500, undo: 1300, finishMatch: 800, recheck: 650 };
@@ -100,9 +100,9 @@ const FOLLOW_UP_REPLY: ScriptedReply = {
 export function scriptedReply(row: {
   id: string;
   savedTask: object | null;
-  clientMessages: { sender: string }[];
+  clientMessages: { sender: MessageSender }[];
 }) {
-  if (row.clientMessages.some((m) => m.sender === "client")) return FOLLOW_UP_REPLY;
+  if (row.clientMessages.some((m) => m.sender === MessageSender.Client)) return FOLLOW_UP_REPLY;
   if (row.savedTask) return PAYROLL_REPLY;
   return REPLIES.get(row.id) ?? DEFAULT_REPLY;
 }

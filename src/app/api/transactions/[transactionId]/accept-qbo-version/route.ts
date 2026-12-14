@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { acceptQboVersion } from "@/server/bank-feed/undo";
 import { handleApi } from "@/server/http";
 
 export const POST = handleApi(operations.acceptQboVersion, ({ params, body }) =>
-  service.acceptQboVersion(params.transactionId, body.syncToken),
+  acceptQboVersion(params.transactionId, body.syncToken),
 );

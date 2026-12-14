@@ -1,11 +1,12 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { getTransaction } from "@/server/bank-feed/queries";
+import { updateTransaction } from "@/server/bank-feed/review";
 import { handleApi } from "@/server/http";
 
 export const GET = handleApi(operations.getTransaction, ({ params }) =>
-  service.getTransaction(params.transactionId),
+  getTransaction(params.transactionId),
 );
 
 export const PATCH = handleApi(operations.updateTransaction, ({ params, body }) =>
-  service.updateTransaction(params.transactionId, body),
+  updateTransaction(params.transactionId, body),
 );

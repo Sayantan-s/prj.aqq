@@ -98,3 +98,15 @@ export interface RoutineTemplate {
 }
 
 export type SeedLog = SyncLog;
+
+/** Everything the demo starts with for one client. */
+export interface SeedClient {
+  profile: ClientProfile;
+  accounts: SeedAccount[];
+  /** The rows that tell a story. Routine rows are generated around them. */
+  scenarios: SeedTransaction[];
+  /** Rows a pull retry recovers, by account id. Accounts with a gap and none get generated ones. */
+  missingRows?: Record<string, SeedTransaction[]>;
+  routineTemplates: RoutineTemplate[];
+  logs: SeedLog[];
+}

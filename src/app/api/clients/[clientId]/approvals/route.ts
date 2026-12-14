@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { approveTransactions } from "@/server/bank-feed/approval";
 import { handleApi } from "@/server/http";
 
 export const POST = handleApi(operations.approveTransactions, ({ params, body }) =>
-  service.approveTransactions(params.clientId, body.transactionIds),
+  approveTransactions(params.clientId, body.transactionIds),
 );
