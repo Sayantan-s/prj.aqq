@@ -47,6 +47,8 @@ Full design: `.docs/API_LLD.md`. The UI runs on it; nothing in the browser holds
 
 ## Architecture
 
+Full design, including known accessibility and performance gaps: `.docs/FRONTEND_LLD.md`.
+
 **State.** `src/app/page.tsx` renders `workspace/BankFeedWorkspace`. Its state is in `use-workspace.ts`, which reads the active client through `data/use-bank-feed.ts`. The views (`AccountStrip`, `KanbanBoard`, `FeedTable`, `InspectorDrawer`, `SyncLogDrawer`) take data as props and keep only local UI state.
 
 **Actions.** Anything that changes a row or an account is read with `useBankFeedActions()` (`bank-feed-actions.tsx`) instead of being passed down. `workspace/use-feed-actions.ts` implements the actions and reports results with the toasts in `toasts.ts`.

@@ -22,6 +22,8 @@ curl -X POST http://localhost:3000/api/demo/reset
 Browse and try the API at http://localhost:3000/docs (needs internet access to load Scalar).
 
 > API design, contracts and TanStack Query usage: [API_LLD.md](./.docs/API_LLD.md)
+>
+> Frontend design: requirements, components, state, accessibility and performance: [FRONTEND_LLD.md](./.docs/FRONTEND_LLD.md)
 
 ## Problems, solutions and how to test them
 
