@@ -44,7 +44,7 @@ export function TableToolbar({
       <Tabs value={tab} onValueChange={(value) => onTabChange(value as TableTab)} variant="pill">
         <TabsList>
           {TABLE_TABS.map(({ id, label, includes }) => (
-            <TabsTrigger key={id} value={id}>
+            <TabsTrigger key={id} className="h-7 rounded-md px-2.5 py-0 text-xs" value={id}>
               {label} <CountSlot value={rows.filter(includes).length} loading={loading} />
             </TabsTrigger>
           ))}
