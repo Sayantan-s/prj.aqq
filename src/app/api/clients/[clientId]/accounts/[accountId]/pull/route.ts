@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { pullAccount } from "@/server/bank-feed/pull";
 import { handleApi } from "@/server/http";
 
 export const POST = handleApi(operations.pullAccount, ({ params }) =>
-  service.pullAccount(params.clientId, params.accountId),
+  pullAccount(params.clientId, params.accountId),
 );

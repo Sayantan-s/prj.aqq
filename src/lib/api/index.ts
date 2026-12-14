@@ -2,6 +2,7 @@
  * The app's entry point to the API. Import from here, not from ./generated, so that the error
  * handling below is always installed.
  */
+import { ErrorCode } from "@/lib/bank-feed/enums";
 import { client } from "./generated/client.gen";
 import type { ApiFailure } from "./generated/types.gen";
 
@@ -21,7 +22,7 @@ client.interceptors.error.use((error, response): unknown => {
     success: false,
     data: null,
     error: {
-      code: "INTERNAL",
+      code: ErrorCode.Internal,
       message: response
         ? "The server sent an unexpected response. Please try again."
         : "Couldn't reach the server. Check your connection and try again.",

@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { listAccounts } from "@/server/bank-feed/queries";
 import { handleApi } from "@/server/http";
 
 export const GET = handleApi(operations.listAccounts, ({ params }) =>
-  service.listAccounts(params.clientId),
+  listAccounts(params.clientId),
 );

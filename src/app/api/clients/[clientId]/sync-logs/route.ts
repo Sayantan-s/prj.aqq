@@ -1,7 +1,7 @@
 import { operations } from "@/lib/bank-feed/operations";
-import * as service from "@/server/bank-feed/service";
+import { listSyncLogs } from "@/server/bank-feed/queries";
 import { handleApi } from "@/server/http";
 
 export const GET = handleApi(operations.listSyncLogs, ({ params, query }) =>
-  service.listSyncLogs(params.clientId, query.limit),
+  listSyncLogs(params.clientId, query.limit),
 );

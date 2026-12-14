@@ -1,5 +1,6 @@
-import type { Category } from "@/lib/api";
-import type { FeedRow } from "@/components/bank-feed/types";
+import type { Category } from "./enums";
+import type { FeedRow } from "./feed-row";
+import { isRoutine } from "./row-rules";
 
 export interface RoutineCluster {
   key: string;
@@ -17,10 +18,10 @@ export interface RoutineCluster {
 
 /** Strips generated filler suffixes such as " (#12)" so recurring merchant rules cluster together. */
 export function normalizeRoutineMerchant(
-  tx: Pick<FeedRow, "cleanMerchant" | "vendorName">,
+  transaction: Pick<FeedRow, "cleanMerchant" | "vendorName">,
 ): string {
-  const base = tx.cleanMerchant.replace(/\s*\(#\d+\)$/, "").trim();
-  return base || tx.vendorName.trim() || tx.cleanMerchant;
+  const base = transaction.cleanMerchant.replace(/\s*\(#\d+\)$/, "").trim();
+  return base || transaction.vendorName.trim() || transaction.cleanMerchant;
 }
 
 function median(values: number[]): number {
@@ -38,15 +39,15 @@ function median(values: number[]): number {
 export function buildRoutineClusters(transactions: FeedRow[]): RoutineCluster[] {
   const groups = new Map<string, { merchant: string; rows: FeedRow[] }>();
 
-  for (const tx of transactions) {
-    if (tx.readiness !== "ready" || tx.proposedAction !== "categorize") continue;
-    const merchant = normalizeRoutineMerchant(tx);
+  for (const transaction of transactions) {
+    if (!isRoutine(transaction)) continue;
+    const merchant = normalizeRoutineMerchant(transaction);
     const key = merchant.toLowerCase();
     const existing = groups.get(key);
     if (existing) {
-      existing.rows.push(tx);
+      existing.rows.push(transaction);
     } else {
-      groups.set(key, { merchant, rows: [tx] });
+      groups.set(key, { merchant, rows: [transaction] });
     }
   }
 
@@ -103,14 +104,20 @@ export function buildRoutineClusters(transactions: FeedRow[]): RoutineCluster[] 
   );
 }
 
-export function findRoutineCluster(
+/** A row's place among the other charges from its merchant. */
+export interface ClusterPosition {
+  cluster: RoutineCluster;
+  index: number;
+}
+
+/** Null unless the row is one of several: a cluster of one has nothing to step through. */
+export function findClusterPosition(
   clusters: RoutineCluster[],
-  txId: string | null,
-): { cluster: RoutineCluster; index: number } | null {
-  if (!txId) return null;
+  transactionId: string | null,
+): ClusterPosition | null {
   for (const cluster of clusters) {
-    const index = cluster.rows.findIndex((r) => r.id === txId);
-    if (index >= 0) return { cluster, index };
+    const index = cluster.rows.findIndex((row) => row.id === transactionId);
+    if (index >= 0) return cluster.rows.length > 1 ? { cluster, index } : null;
   }
   return null;
 }
