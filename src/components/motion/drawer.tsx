@@ -168,8 +168,8 @@ export function Drawer({
                 // Only the corners facing the page are rounded; the edge
                 // against the viewport stays square.
                 side === "right"
-                  ? "right-0 rounded-l-2xl border-l border-border"
-                  : "left-0 rounded-r-2xl border-r border-border",
+                  ? "right-0 border-border"
+                  : "left-0 border-border",
                 className,
               )}
             >
